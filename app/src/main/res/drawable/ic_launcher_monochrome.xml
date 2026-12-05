@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Одноцветный слой для тематических иконок Android 13+: важна только форма. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Скобы календаря -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M27,19 a3,3 0 0 1 3,3 v7 a3,3 0 0 1 -6,0 v-7 a3,3 0 0 1 3,-3 z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M50,19 a3,3 0 0 1 3,3 v7 a3,3 0 0 1 -6,0 v-7 a3,3 0 0 1 3,-3 z" />
+
+    <!-- Лист календаря контуром: внутри остаётся просвет, силуэт читается в любом размере -->
+    <path
+        android:pathData="M28,28 h26 a8,8 0 0 1 8,8 v36 a8,8 0 0 1 -8,8 h-26 a8,8 0 0 1 -8,-8 v-36 a8,8 0 0 1 8,-8 z"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="4" />
+
+    <!-- Шапка листа -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M20,36 a8,8 0 0 1 8,-8 h26 a8,8 0 0 1 8,8 v5 h-42 z" />
+
+    <!-- Гантель -->
+    <group
+        android:rotation="-40"
+        android:translateX="72"
+        android:translateY="64">
+        <path
+            android:pathData="M-10,0 L10,0"
+            android:strokeColor="#FFFFFF"
+            android:strokeLineCap="round"
+            android:strokeWidth="4" />
+        <path
+            android:pathData="M-8,-6 L-8,6"
+            android:strokeColor="#FFFFFF"
+            android:strokeLineCap="round"
+            android:strokeWidth="4" />
+        <path
+            android:pathData="M8,-6 L8,6"
+            android:strokeColor="#FFFFFF"
+            android:strokeLineCap="round"
+            android:strokeWidth="4" />
+        <path
+            android:pathData="M-12,-4 L-12,4"
+            android:strokeColor="#FFFFFF"
+            android:strokeLineCap="round"
+            android:strokeWidth="3.5" />
+        <path
+            android:pathData="M12,-4 L12,4"
+            android:strokeColor="#FFFFFF"
+            android:strokeLineCap="round"
+            android:strokeWidth="3.5" />
+    </group>
+</vector>
