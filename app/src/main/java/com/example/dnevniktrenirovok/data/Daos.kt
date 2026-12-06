@@ -23,9 +23,6 @@ interface AthleteDao {
     @Insert
     suspend fun insert(athlete: Athlete): Long
 
-    @Update
-    suspend fun update(athlete: Athlete)
-
     @Query("UPDATE athletes SET name = :name, note = :note WHERE id = :id")
     suspend fun rename(id: Long, name: String, note: String?)
 
@@ -52,10 +49,6 @@ interface WorkoutDao {
 
     @Transaction
     @Query("SELECT * FROM workouts WHERE id = :id")
-    fun observeById(id: Long): Flow<WorkoutWithDetails?>
-
-    @Transaction
-    @Query("SELECT * FROM workouts WHERE id = :id")
     suspend fun findById(id: Long): WorkoutWithDetails?
 
     @Query(
@@ -64,8 +57,8 @@ interface WorkoutDao {
     )
     suspend fun findLastBefore(athleteId: Long, date: String): Workout?
 
-    @Query("SELECT COUNT(*) FROM workouts WHERE athleteId = :athleteId AND date = :date")
-    fun observeDayCount(athleteId: Long, date: String): Flow<Int>
+    @Query("SELECT createdAt FROM workouts WHERE id = :id")
+    suspend fun createdAt(id: Long): Long?
 
     @Insert
     suspend fun insert(workout: Workout): Long
@@ -85,8 +78,37 @@ interface WorkoutDao {
     @Insert
     suspend fun insertSets(sets: List<ExerciseSet>): List<Long>
 
-    @Query("DELETE FROM exercises WHERE workoutId = :workoutId")
-    suspend fun deleteExercisesOf(workoutId: Long)
+    @Query("SELECT * FROM exercises WHERE workoutId = :workoutId")
+    suspend fun findExercises(workoutId: Long): List<Exercise>
+
+    @Update
+    suspend fun updateExercise(exercise: Exercise)
+
+    @Query("DELETE FROM exercise_sets WHERE exerciseId = :exerciseId")
+    suspend fun deleteSetsOf(exerciseId: Long)
+
+    @Query("DELETE FROM exercises WHERE id = :id")
+    suspend fun deleteExercise(id: Long)
+
+    // --- Рисунок тренировки ---
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertDrawing(drawing: WorkoutDrawing)
+
+    @Query("DELETE FROM workout_drawings WHERE workoutId = :workoutId")
+    suspend fun deleteDrawing(workoutId: Long)
+
+    // --- Медиа упражнений ---
+
+    @Insert
+    suspend fun insertMedia(items: List<ExerciseMedia>): List<Long>
+
+    @Query("DELETE FROM exercise_media WHERE exerciseId = :exerciseId")
+    suspend fun deleteMediaOf(exerciseId: Long)
+
+    /** Все имена файлов из базы: по ним сборщик мусора понимает, что оставить. */
+    @Query("SELECT fileName FROM exercise_media")
+    suspend fun allMediaFileNames(): List<String>
 }
 
 @Dao
@@ -120,17 +142,8 @@ interface MeasurementDao {
     @Query("SELECT * FROM measurements WHERE athleteId = :athleteId ORDER BY date DESC")
     fun observeAll(athleteId: Long): Flow<List<Measurement>>
 
-    @Query("SELECT * FROM measurements WHERE athleteId = :athleteId AND date = :date LIMIT 1")
-    fun observeByDate(athleteId: Long, date: String): Flow<Measurement?>
-
     @Query("SELECT * FROM measurements WHERE athleteId = :athleteId ORDER BY date DESC LIMIT 1")
     fun observeLatest(athleteId: Long): Flow<Measurement?>
-
-    @Query(
-        "SELECT * FROM measurements WHERE athleteId = :athleteId AND date < :date " +
-            "ORDER BY date DESC LIMIT 1",
-    )
-    suspend fun findPrevious(athleteId: Long, date: String): Measurement?
 
     @Query("SELECT * FROM measurements WHERE athleteId = :athleteId AND date = :date LIMIT 1")
     suspend fun findByDate(athleteId: Long, date: String): Measurement?
@@ -140,4 +153,29 @@ interface MeasurementDao {
 
     @Query("DELETE FROM measurements WHERE id = :id")
     suspend fun delete(id: Long)
+}
+
+@Dao
+interface ReportNoteDao {
+
+    @Query(
+        "SELECT text FROM report_notes " +
+            "WHERE athleteId = :athleteId AND fromDate = :from AND toDate = :to",
+    )
+    fun observeText(athleteId: Long, from: String, to: String): Flow<String?>
+
+    @Query(
+        "SELECT text FROM report_notes " +
+            "WHERE athleteId = :athleteId AND fromDate = :from AND toDate = :to",
+    )
+    suspend fun findText(athleteId: Long, from: String, to: String): String?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(note: ReportNote)
+
+    @Query(
+        "DELETE FROM report_notes " +
+            "WHERE athleteId = :athleteId AND fromDate = :from AND toDate = :to",
+    )
+    suspend fun delete(athleteId: Long, from: String, to: String)
 }

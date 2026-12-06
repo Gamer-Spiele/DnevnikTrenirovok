@@ -2,6 +2,18 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
+    <!--
+        Приложение работает без сети и без разрешений. Media3 приносит в манифест
+        ACCESS_NETWORK_STATE и WAKE_LOCK «на всякий случай»; видео играется из файла,
+        поэтому оба разрешения удаляются, чтобы обещание в README осталось верным.
+    -->
+    <uses-permission
+        android:name="android.permission.ACCESS_NETWORK_STATE"
+        tools:node="remove" />
+    <uses-permission
+        android:name="android.permission.WAKE_LOCK"
+        tools:node="remove" />
+
     <application
         android:allowBackup="true"
         android:dataExtractionRules="@xml/data_extraction_rules"
@@ -11,11 +23,17 @@
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
         android:theme="@style/Theme.DnevnikTrenirovok">
+        <!--
+            Поворот обрабатывается без пересоздания Activity: иначе открытое видео
+            начиналось бы заново и теряло позицию при развороте экрана.
+            Ресурсов с квалификатором -land в проекте нет, Compose сам переживает смену размера.
+        -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
             android:label="@string/app_name"
             android:theme="@style/Theme.DnevnikTrenirovok"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

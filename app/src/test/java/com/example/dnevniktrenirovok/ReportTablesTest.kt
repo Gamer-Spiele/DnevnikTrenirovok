@@ -5,7 +5,6 @@ import com.example.dnevniktrenirovok.data.Measurement
 import com.example.dnevniktrenirovok.util.Export
 import com.example.dnevniktrenirovok.util.ReportTables
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -80,18 +79,6 @@ class ReportTablesTest {
         val csv = Export.tablesToCsv(listOf(ReportTables.measurements(emptyList())))
         assertTrue(csv.contains("Замеры"))
         assertTrue(csv.contains("нет записей"))
-
-        val text = ReportTables.sectionText(empty)
-        assertTrue(text.startsWith("Замеры:"))
-        assertTrue(text.contains("нет записей"))
-    }
-
-    @Test
-    fun `в текстовой версии дата печатается по-русски`() {
-        val text = ReportTables.sectionText(ReportTables.measurements(listOf(measurement)))
-        assertTrue(text.contains("5 декабря"))
-        assertFalse(text.contains("2026-12-05"))
-        assertTrue(text.contains("180"))
     }
 
     @Test
@@ -102,9 +89,33 @@ class ReportTablesTest {
     }
 
     @Test
-    fun `замер без даты в тексте не ломает таблицу`() {
+    fun `итоги питания сводятся по дням`() {
+        val second = meal.copy(id = 2, date = "2026-12-06", name = "Овсянка", proteinG = 10.0, fatG = 5.0, carbsG = 40.0)
+        val table = ReportTables.nutritionTotals(listOf(meal, second))
+        assertEquals("Итоги питания", table.title)
+        assertEquals(Export.totalsHeaders, table.headers)
+        assertEquals(2, table.rows.size)
+
+        val first = table.rows[0]
+        assertEquals("2026-12-05", first[0])
+        assertEquals("598", first[1])
+        assertEquals("42", first[2])
+        assertEquals("14", first[3])
+        assertEquals("76", first[4])
+
+        // 10*4 + 5*9 + 40*4 = 245
+        assertEquals("245", table.rows[1][1])
+    }
+
+    @Test
+    fun `пустые итоги питания не рисуют строк`() {
+        assertTrue(ReportTables.nutritionTotals(emptyList()).isEmpty)
+    }
+
+    @Test
+    fun `замер без даты попадает в таблицу как есть`() {
         val broken = measurement.copy(date = "не дата")
-        val text = ReportTables.sectionText(ReportTables.measurements(listOf(broken)))
-        assertTrue(text.contains("не дата"))
+        val table = ReportTables.measurements(listOf(broken))
+        assertEquals("не дата", table.rows.single()[0])
     }
 }

@@ -42,4 +42,14 @@ class FormatTest {
         assertEquals("5 км", Format.distance(5000.0))
         assertEquals("1,25 км", Format.distance(1250.0))
     }
+
+    @Test
+    fun `счётчик строк таблицы склоняется по-русски`() {
+        assertEquals("1 строка", Format.rows(1))
+        assertEquals("3 строки", Format.rows(3))
+        assertEquals("8 строк", Format.rows(8))
+        assertEquals("11 строк", Format.rows(11))
+        assertEquals("21 строка", Format.rows(21))
+        assertEquals("112 строк", Format.rows(112))
+    }
 }

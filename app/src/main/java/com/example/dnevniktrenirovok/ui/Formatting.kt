@@ -4,6 +4,7 @@ import com.example.dnevniktrenirovok.data.ExerciseSet
 import com.example.dnevniktrenirovok.data.ExerciseWithSets
 import com.example.dnevniktrenirovok.data.Meal
 import com.example.dnevniktrenirovok.data.Measurement
+import com.example.dnevniktrenirovok.data.SetKinds
 import com.example.dnevniktrenirovok.data.WorkoutWithDetails
 import com.example.dnevniktrenirovok.util.Body
 import com.example.dnevniktrenirovok.util.Format
@@ -16,7 +17,10 @@ fun WorkoutWithDetails.displayTitle(): String =
 fun ExerciseWithSets.displayName(): String =
     exercise.name?.takeIf { it.isNotBlank() } ?: "Упражнение"
 
-/** «60 кг × 8», «5 км», «1:30», «отдых 90 с» — только заполненные параметры. */
+/**
+ * «60 кг × 8», «82,5 кг × 8 ×3», «5 км», «1,5 мин», «отдых 2 мин» — только заполненные
+ * параметры. «×3» означает серию: подход повторили три раза.
+ */
 fun ExerciseSet.describe(): String {
     val parts = ArrayList<String>(4)
     when {
@@ -27,25 +31,42 @@ fun ExerciseSet.describe(): String {
     Format.distance(distanceM)?.let { parts += it }
     Format.minutesValue(timeMin)?.let { parts += it }
     Format.restMinutes(restMin)?.let { parts += "отдых $it" }
-    return if (parts.isEmpty()) "—" else parts.joinToString(" · ")
+    if (parts.isEmpty()) return "—"
+    val text = parts.joinToString(" · ")
+    return if (repeats > 1) "$text ×$repeats" else text
 }
 
+/**
+ * Строка подходов упражнения: разминка отдельной группой, рабочие подходы — россыпью.
+ * Серия считается за несколько подходов, поэтому «3 подхода» при одной строке — норма.
+ */
 fun ExerciseWithSets.setsLine(): String {
-    val filled = sortedSets.filter { it.hasAnyValue }
-    return if (filled.isEmpty()) {
-        "без подходов"
-    } else {
-        Format.sets(filled.size) + ": " + filled.joinToString(" / ") { it.describe() }
+    val filled = orderedFilledSets
+    if (filled.isEmpty()) return "без подходов"
+    val warmup = filled.filter { SetKinds.isWarmup(it.kind) }
+    val working = filled.filterNot { SetKinds.isWarmup(it.kind) }
+    val parts = ArrayList<String>(3)
+    parts += Format.sets(totalRepeats)
+    if (warmup.isNotEmpty()) {
+        parts += "разминка: " + warmup.joinToString(", ") { it.describe() }
     }
+    if (working.isNotEmpty()) {
+        parts += working.joinToString(" / ") { it.describe() }
+    }
+    return parts.joinToString(" · ")
 }
 
 fun WorkoutWithDetails.summaryLine(): String {
     val exercises = sortedExercises
     if (exercises.isEmpty()) return "Без деталей — отметка дня"
-    val parts = ArrayList<String>(3)
+    val parts = ArrayList<String>(4)
     parts += Format.exercises(exercises.size)
-    val sets = exercises.sumOf { item -> item.sortedSets.count { it.hasAnyValue } }
-    if (sets > 0) parts += Format.sets(sets)
+    val warmup = exercises.sumOf { exercise ->
+        exercise.orderedFilledSets.filter { SetKinds.isWarmup(it.kind) }.sumOf { it.repeats }
+    }
+    val total = totalRepeats
+    if (total > 0) parts += Format.sets(total)
+    if (warmup > 0) parts += "$warmup разминочных"
     val duration = Format.minutesValue(workout.durationMin)
     if (duration != null) parts += duration
     if (workout.startTime != null) parts += workout.startTime

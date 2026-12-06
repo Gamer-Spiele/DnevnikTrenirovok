@@ -23,7 +23,6 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -32,6 +31,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -39,23 +39,31 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.dnevniktrenirovok.Screen
 import com.example.dnevniktrenirovok.data.ExerciseWithSets
+import com.example.dnevniktrenirovok.data.Meal
 import com.example.dnevniktrenirovok.data.Measurement
 import com.example.dnevniktrenirovok.data.WorkoutStatuses
 import com.example.dnevniktrenirovok.data.WorkoutWithDetails
 import com.example.dnevniktrenirovok.ui.DiaryViewModel
+import com.example.dnevniktrenirovok.ui.MediaDraft
 import com.example.dnevniktrenirovok.ui.components.ConfirmDialog
 import com.example.dnevniktrenirovok.ui.components.EmptyHint
+import com.example.dnevniktrenirovok.ui.components.GradientButton
+import com.example.dnevniktrenirovok.ui.components.MediaThumbnail
+import com.example.dnevniktrenirovok.ui.components.NutritionTotalsRow
 import com.example.dnevniktrenirovok.ui.components.SectionCard
+import com.example.dnevniktrenirovok.ui.components.SketchThumbnail
 import com.example.dnevniktrenirovok.ui.displayName
 import com.example.dnevniktrenirovok.ui.displayTitle
 import com.example.dnevniktrenirovok.ui.nutritionTotals
 import com.example.dnevniktrenirovok.ui.setsLine
 import com.example.dnevniktrenirovok.ui.summaryLine
 import com.example.dnevniktrenirovok.util.Dates
+import com.example.dnevniktrenirovok.util.DrawingCodec
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -68,8 +76,10 @@ fun DayScreen(vm: DiaryViewModel, dateIso: String) {
     var workoutToDelete by remember { mutableStateOf<WorkoutWithDetails?>(null) }
 
     Scaffold(
+        containerColor = Color.Transparent,
         topBar = {
             TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
                 title = {
                     Column {
                         Text(Dates.full(date), style = MaterialTheme.typography.titleMedium)
@@ -107,11 +117,12 @@ fun DayScreen(vm: DiaryViewModel, dateIso: String) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text("Тренировки", style = MaterialTheme.typography.titleMedium)
-                FilledTonalButton(onClick = { vm.openWorkoutEditor(0L, date) }) {
-                    Icon(Icons.Default.Add, contentDescription = null)
-                    Spacer(Modifier.width(6.dp))
-                    Text("Добавить")
-                }
+                GradientButton(
+                    text = "Добавить",
+                    icon = Icons.Default.Add,
+                    modifier = Modifier.width(170.dp),
+                    onClick = { vm.openWorkoutEditor(0L, date) },
+                )
             }
 
             if (workouts.isEmpty()) {
@@ -122,6 +133,7 @@ fun DayScreen(vm: DiaryViewModel, dateIso: String) {
                         details = details,
                         onEdit = { vm.openWorkoutEditor(details.workout.id, date) },
                         onDelete = { workoutToDelete = details },
+                        onOpenMedia = vm::openMedia,
                         onStatusChange = { status ->
                             vm.setWorkoutStatus(
                                 details.workout.id,
@@ -133,8 +145,7 @@ fun DayScreen(vm: DiaryViewModel, dateIso: String) {
             }
 
             NutritionCard(
-                mealCount = meals.size,
-                summary = if (meals.isEmpty()) null else meals.nutritionTotals().summaryLine(),
+                meals = meals,
                 onClick = { vm.open(Screen.Meals(dateIso)) },
             )
 
@@ -170,6 +181,7 @@ private fun WorkoutCard(
     details: WorkoutWithDetails,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
+    onOpenMedia: (String, String) -> Unit,
     onStatusChange: (String) -> Unit,
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
@@ -177,7 +189,9 @@ private fun WorkoutCard(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onEdit),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)),
+        shape = MaterialTheme.shapes.large,
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
     ) {
         Column(
             modifier = Modifier.padding(14.dp),
@@ -198,7 +212,24 @@ private fun WorkoutCard(
             }
 
             details.sortedExercises.forEach { exercise ->
-                ExerciseRow(exercise)
+                ExerciseRow(exercise = exercise, onOpenMedia = onOpenMedia)
+            }
+
+            details.drawing?.let { drawing ->
+                val sketch = remember(drawing.strokes) { DrawingCodec.decode(drawing.strokes) }
+                if (!sketch.isEmpty) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        SketchThumbnail(sketch = sketch, size = 56.dp, onClick = onEdit)
+                        Text(
+                            text = "Рисунок от руки",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
             }
 
             if (!details.workout.note.isNullOrBlank()) {
@@ -241,30 +272,49 @@ private fun WorkoutStatusMenu(
 }
 
 @Composable
-private fun ExerciseRow(exercise: ExerciseWithSets) {
-    Column {
+private fun ExerciseRow(exercise: ExerciseWithSets, onOpenMedia: (String, String) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(exercise.displayName(), style = MaterialTheme.typography.bodyMedium)
         Text(
             text = exercise.setsLine(),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        if (exercise.media.isNotEmpty()) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                exercise.sortedMedia.forEach { media ->
+                    MediaThumbnail(
+                        media = MediaDraft(
+                            kind = media.kind,
+                            fileName = media.fileName,
+                            mime = media.mime,
+                            widthPx = media.widthPx,
+                            heightPx = media.heightPx,
+                            durationMs = media.durationMs,
+                        ),
+                        size = 44.dp,
+                        onClick = { onOpenMedia(media.fileName, media.kind) },
+                    )
+                }
+            }
+        }
     }
 }
 
 @Composable
-private fun NutritionCard(mealCount: Int, summary: String?, onClick: () -> Unit) {
+private fun NutritionCard(meals: List<Meal>, onClick: () -> Unit) {
+    val totals = remember(meals) { meals.nutritionTotals() }
     SectionCard(modifier = Modifier.clickable(onClick = onClick)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Питание", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+            Text("Питание за день", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
             Text("Открыть ›", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
         }
-        if (summary == null) {
-            EmptyHint("Не заполнено. Питание в дневнике необязательно.")
+        if (meals.isEmpty() || totals.isEmpty) {
+            EmptyHint("Пока не заполнено. Калории и БЖУ появятся, когда добавите приёмы пищи.")
         } else {
-            Text(summary, style = MaterialTheme.typography.bodyMedium)
+            NutritionTotalsRow(totals)
             Text(
-                text = "Приёмов пищи: $mealCount",
+                text = "Приёмов пищи: ${meals.size}",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

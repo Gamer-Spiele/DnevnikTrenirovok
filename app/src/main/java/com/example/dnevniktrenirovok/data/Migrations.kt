@@ -159,3 +159,72 @@ val MIGRATION_2_3 = object : Migration(2, 3) {
         db.execSQL("DROP TABLE `_bak_workouts`")
     }
 }
+
+/**
+ * Версия 4: рисунок от руки у тренировки и медиа у упражнений.
+ *
+ * Здесь достаточно новых таблиц: существующие колонки не меняются, поэтому пересборка
+ * таблиц из [MIGRATION_1_2] не нужна. Обе таблицы ссылаются на родителей каскадом,
+ * так что удаление тренировки само уносит рисунок, медиа и их строки.
+ */
+val MIGRATION_3_4 = object : Migration(3, 4) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `workout_drawings` (" +
+                "`workoutId` INTEGER NOT NULL, " +
+                "`strokes` TEXT NOT NULL, " +
+                "`updatedAt` INTEGER NOT NULL, " +
+                "PRIMARY KEY(`workoutId`), " +
+                "FOREIGN KEY(`workoutId`) REFERENCES `workouts`(`id`) " +
+                "ON UPDATE NO ACTION ON DELETE CASCADE )",
+        )
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `exercise_media` (" +
+                "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                "`exerciseId` INTEGER NOT NULL, " +
+                "`kind` TEXT NOT NULL, " +
+                "`fileName` TEXT NOT NULL, " +
+                "`mime` TEXT, " +
+                "`widthPx` INTEGER, " +
+                "`heightPx` INTEGER, " +
+                "`durationMs` INTEGER, " +
+                "`position` INTEGER NOT NULL, " +
+                "`createdAt` INTEGER NOT NULL, " +
+                "FOREIGN KEY(`exerciseId`) REFERENCES `exercises`(`id`) " +
+                "ON UPDATE NO ACTION ON DELETE CASCADE )",
+        )
+        db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_exercise_media_exerciseId` " +
+                "ON `exercise_media` (`exerciseId`)",
+        )
+    }
+}
+
+/**
+ * Версия 5: разминочные подходы, серии одинаковых подходов и комментарий к отчёту.
+ *
+ * Обе новые колонки добавляются через `ALTER TABLE ... ADD COLUMN`: тип существующих
+ * колонок не меняется, поэтому пересобирать таблицу подходов не нужно. Серия имеет
+ * значение по умолчанию 1 — старые подходы остаются одиночными и рабочими.
+ */
+val MIGRATION_4_5 = object : Migration(4, 5) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE `exercise_sets` ADD COLUMN `kind` TEXT")
+        db.execSQL("ALTER TABLE `exercise_sets` ADD COLUMN `series` INTEGER NOT NULL DEFAULT 1")
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `report_notes` (" +
+                "`athleteId` INTEGER NOT NULL, " +
+                "`fromDate` TEXT NOT NULL, " +
+                "`toDate` TEXT NOT NULL, " +
+                "`text` TEXT NOT NULL, " +
+                "`updatedAt` INTEGER NOT NULL, " +
+                "PRIMARY KEY(`athleteId`, `fromDate`, `toDate`), " +
+                "FOREIGN KEY(`athleteId`) REFERENCES `athletes`(`id`) " +
+                "ON UPDATE NO ACTION ON DELETE CASCADE )",
+        )
+        db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_report_notes_athleteId` " +
+                "ON `report_notes` (`athleteId`)",
+        )
+    }
+}

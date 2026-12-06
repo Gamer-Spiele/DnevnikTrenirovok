@@ -1,5 +1,6 @@
 package com.example.dnevniktrenirovok.data
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
@@ -103,10 +104,21 @@ data class ExerciseSet(
     val timeMin: Double? = null,
     /** Отдых после подхода, минуты. */
     val restMin: Double? = null,
+    /** WARMUP или пусто (рабочий), см. [SetKinds]. */
+    val kind: String? = null,
+    /**
+     * Сколько одинаковых подходов подряд записано одной строкой: двенадцать повторов
+     * по семьдесят килограммов три раза — это одна строка с серией 3, а не три копии.
+     */
+    @ColumnInfo(defaultValue = "1")
+    val series: Int = 1,
 ) {
     /** Заполнен ли хотя бы один параметр подхода. */
     val hasAnyValue: Boolean
         get() = reps != null || weightKg != null || distanceM != null || timeMin != null || restMin != null
+
+    /** Сколько раз подход реально выполнен: серия из трёх — это три подхода. */
+    val repeats: Int get() = series.coerceAtLeast(1)
 }
 
 /** Приём пищи. Калории можно не вводить — они считаются из БЖУ. */
@@ -135,6 +147,60 @@ data class Meal(
     val proteinG: Double? = null,
     val fatG: Double? = null,
     val carbsG: Double? = null,
+)
+
+/**
+ * Рисунок от руки, прикреплённый к тренировке. Штрихи хранятся вектором в JSON:
+ * так рисунок остаётся редактируемым и весит килобайты вместо мегабайт растра.
+ * Записи нет вовсе, если рисунок не нарисован — отсутствие рисунка ничего не ломает.
+ */
+@Entity(
+    tableName = "workout_drawings",
+    foreignKeys = [
+        ForeignKey(
+            entity = Workout::class,
+            parentColumns = ["id"],
+            childColumns = ["workoutId"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+    ],
+)
+data class WorkoutDrawing(
+    @PrimaryKey val workoutId: Long,
+    /** Сериализованные штрихи, см. `util.DrawingCodec`. */
+    val strokes: String,
+    val updatedAt: Long = System.currentTimeMillis(),
+)
+
+/**
+ * Медиа упражнения: фото тренажёра, веса или короткое видео.
+ * Сам файл лежит во внутреннем хранилище, здесь только имя, тип и размеры.
+ */
+@Entity(
+    tableName = "exercise_media",
+    foreignKeys = [
+        ForeignKey(
+            entity = Exercise::class,
+            parentColumns = ["id"],
+            childColumns = ["exerciseId"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+    ],
+    indices = [Index("exerciseId")],
+)
+data class ExerciseMedia(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val exerciseId: Long,
+    /** IMAGE / VIDEO, см. [MediaKinds]. */
+    val kind: String,
+    /** Имя файла в `filesDir/media`, без пути: каталог приложения может меняться. */
+    val fileName: String,
+    val mime: String? = null,
+    val widthPx: Int? = null,
+    val heightPx: Int? = null,
+    val durationMs: Long? = null,
+    val position: Int = 0,
+    val createdAt: Long = System.currentTimeMillis(),
 )
 
 /**
@@ -180,3 +246,31 @@ data class Measurement(
             bicepsRelaxedCm, bicepsFlexedCm, forearmCm, wristCm, thighCm, calfCm, ankleCm,
         ).isNotEmpty()
 }
+
+/**
+ * Комментарий к отчёту за период: произвольный текст, который попадает в выгрузку
+ * под таблицами, а не строкой в них. Ключ — профиль и границы периода, поэтому
+ * «день», «неделя» и «месяц» хранят свои комментарии раздельно.
+ */
+@Entity(
+    tableName = "report_notes",
+    primaryKeys = ["athleteId", "fromDate", "toDate"],
+    foreignKeys = [
+        ForeignKey(
+            entity = Athlete::class,
+            parentColumns = ["id"],
+            childColumns = ["athleteId"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+    ],
+    indices = [Index("athleteId")],
+)
+data class ReportNote(
+    val athleteId: Long,
+    /** ISO-дата начала периода. */
+    val fromDate: String,
+    /** ISO-дата конца периода. */
+    val toDate: String,
+    val text: String,
+    val updatedAt: Long = System.currentTimeMillis(),
+)

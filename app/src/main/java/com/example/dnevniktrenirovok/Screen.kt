@@ -18,4 +18,10 @@ sealed interface Screen {
     data object Profiles : Screen
 
     data class Export(val date: String) : Screen
+
+    /** Полноэкранное рисование от руки: полотно занимает весь экран, форма не перегружена. */
+    data object Drawing : Screen
+
+    /** Просмотр фото или видео упражнения: [fileName] — файл в `filesDir/media`. */
+    data class Media(val fileName: String, val kind: String) : Screen
 }

@@ -1,6 +1,8 @@
 package com.example.dnevniktrenirovok.ui
 
 import android.app.Application
+import android.net.Uri
+import androidx.compose.ui.geometry.Size
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.dnevniktrenirovok.Screen
@@ -8,11 +10,18 @@ import com.example.dnevniktrenirovok.data.Athlete
 import com.example.dnevniktrenirovok.data.DiaryDatabase
 import com.example.dnevniktrenirovok.data.Meal
 import com.example.dnevniktrenirovok.data.Measurement
+import com.example.dnevniktrenirovok.data.SetKinds
 import com.example.dnevniktrenirovok.data.WorkoutWithDetails
 import com.example.dnevniktrenirovok.repo.DiaryRepository
+import com.example.dnevniktrenirovok.repo.ExportFiles
 import com.example.dnevniktrenirovok.repo.ExportPayload
 import com.example.dnevniktrenirovok.util.Dates
+import com.example.dnevniktrenirovok.util.MediaFiles
+import com.example.dnevniktrenirovok.util.MediaImportResult
 import com.example.dnevniktrenirovok.util.Numbers
+import com.example.dnevniktrenirovok.util.Sketch
+import com.example.dnevniktrenirovok.util.Stroke
+import java.io.File
 import java.time.LocalDate
 import java.time.YearMonth
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -32,7 +41,7 @@ import kotlinx.coroutines.launch
 @OptIn(ExperimentalCoroutinesApi::class)
 class DiaryViewModel(application: Application) : AndroidViewModel(application) {
 
-    private val repo = DiaryRepository(DiaryDatabase.get(application))
+    private val repo = DiaryRepository(DiaryDatabase.get(application), application)
 
     // --- Навигация ---
 
@@ -81,6 +90,8 @@ class DiaryViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
+        // Файлы, оставшиеся от прерванного редактирования, убираются при запуске.
+        viewModelScope.launch { repo.collectMediaGarbage() }
     }
 
     fun selectAthlete(id: Long) {
@@ -89,12 +100,12 @@ class DiaryViewModel(application: Application) : AndroidViewModel(application) {
         _stack.value = listOf(Screen.Calendar)
     }
 
-    fun createAthlete(name: String) {
+    fun createAthlete(name: String, note: String? = null) {
         if (name.isBlank()) {
             showMessage("Введите имя профиля")
             return
         }
-        viewModelScope.launch { repo.createAthlete(name) }
+        viewModelScope.launch { repo.createAthlete(name, note) }
     }
 
     fun renameAthlete(id: Long, name: String, note: String?) {
@@ -155,8 +166,12 @@ class DiaryViewModel(application: Application) : AndroidViewModel(application) {
     private val _draft = MutableStateFlow<WorkoutDraft?>(null)
     val draft: StateFlow<WorkoutDraft?> = _draft.asStateFlow()
 
+    /** Идёт запись тренировки в базу: повторное нажатие «Сохранить» игнорируется. */
+    private var saving = false
+
     fun openWorkoutEditor(workoutId: Long, date: LocalDate) {
         _selectedDate.value = date
+        _drawing.value = null
         if (workoutId == 0L) {
             _draft.value = blankWorkoutDraft(_activeAthleteId.value, Dates.iso(date))
         } else {
@@ -191,21 +206,14 @@ class DiaryViewModel(application: Application) : AndroidViewModel(application) {
         draft.copy(exercises = draft.exercises.mapIndexed { i, exercise -> if (i == index) transform(exercise) else exercise })
     }
 
-    fun addSet(exerciseIndex: Int) = updateExercise(exerciseIndex) { it.copy(sets = it.sets + SetDraft()) }
-
-    fun duplicateSet(exerciseIndex: Int, setIndex: Int) = updateExercise(exerciseIndex) { exercise ->
-        val set = exercise.sets.getOrNull(setIndex)
-        if (set == null) {
-            exercise
-        } else {
-            exercise.copy(sets = exercise.sets.toMutableList().apply { add(setIndex + 1, set) })
-        }
+    fun addSet(exerciseIndex: Int, warmup: Boolean = false) = updateExercise(exerciseIndex) {
+        it.copy(
+            sets = it.sets + SetDraft(kind = if (warmup) SetKinds.WARMUP else null),
+        )
     }
 
     fun removeSet(exerciseIndex: Int, setIndex: Int) = updateExercise(exerciseIndex) { exercise ->
-        exercise.copy(
-            sets = exercise.sets.filterIndexed { i, _ -> i != setIndex }.ifEmpty { listOf(SetDraft()) },
-        )
+        exercise.copy(sets = exercise.sets.filterIndexed { i, _ -> i != setIndex })
     }
 
     fun updateSet(exerciseIndex: Int, setIndex: Int, transform: (SetDraft) -> SetDraft) =
@@ -239,18 +247,27 @@ class DiaryViewModel(application: Application) : AndroidViewModel(application) {
      * могут быть пустыми, тренировка без деталей работает как отметка дня.
      */
     fun saveDraft() {
+        // Пока запись не легла в базу, повторное нажатие игнорируется: иначе
+        // два быстрых тапа по «Сохранить» создавали бы две тренировки.
+        if (saving) return
         val draft = _draft.value ?: return
         if (draft.startTimeError) {
             showMessage("Время начала нужно ввести как ЧЧ:ММ, например 18:30")
             return
         }
+        saving = true
         viewModelScope.launch {
-            repo.saveWorkout(draft.toInput())
-            _draft.value = null
-            val date = Dates.parseOrNull(draft.date) ?: _selectedDate.value
-            _selectedDate.value = date
-            _monthAnchor.value = YearMonth.from(date)
-            _stack.value = listOf(Screen.Calendar, Screen.Day(Dates.iso(date)))
+            try {
+                repo.saveWorkout(draft.toInput())
+                _draft.value = null
+                _drawing.value = null
+                val date = Dates.parseOrNull(draft.date) ?: _selectedDate.value
+                _selectedDate.value = date
+                _monthAnchor.value = YearMonth.from(date)
+                _stack.value = listOf(Screen.Calendar, Screen.Day(Dates.iso(date)))
+            } finally {
+                saving = false
+            }
         }
     }
 
@@ -259,9 +276,115 @@ class DiaryViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             if (!draft.isNew) repo.deleteWorkout(draft.id)
             _draft.value = null
+            _drawing.value = null
             back()
         }
     }
+
+    // --- Рисунок от руки ---
+
+    private val _drawing = MutableStateFlow<DrawingEditorState?>(null)
+    val drawing: StateFlow<DrawingEditorState?> = _drawing.asStateFlow()
+
+    /**
+     * Рисование открывается отдельным экраном и ни к чему не обязывает:
+     * выход без штрихов оставляет тренировку без рисунка и без сообщений.
+     */
+    fun openDrawing() {
+        val draft = _draft.value ?: return
+        _drawing.value = DrawingEditorState(strokes = draft.drawing.strokes)
+        open(Screen.Drawing)
+    }
+
+    fun addStroke(stroke: Stroke) = _drawing.update { it?.withStroke(stroke) }
+
+    fun undoStroke() = _drawing.update { it?.undone() }
+
+    fun redoStroke() = _drawing.update { it?.redone() }
+
+    fun clearDrawing() = _drawing.update { it?.cleared() }
+
+    /** Ластик удаляет только ту часть штриха, по которой провели пальцем. */
+    fun eraseStrokes(strokes: List<Stroke>) = _drawing.update { it?.erased(strokes) }
+
+    fun setPenColor(color: Int) = _drawing.update { it?.copy(color = color, tool = DrawingTool.PEN) }
+
+    fun setPenWidth(width: Float) = _drawing.update { it?.copy(width = width, tool = DrawingTool.PEN) }
+
+    fun setTool(tool: DrawingTool) = _drawing.update { it?.copy(tool = tool) }
+
+    fun setDrawView(zoom: Float, panX: Float, panY: Float) =
+        _drawing.update { it?.withView(zoom, panX, panY) }
+
+    fun zoomDrawingAround(factor: Float, viewport: Size) =
+        _drawing.update { it?.zoomedAround(factor, viewport.width / 2f, viewport.height / 2f) }
+
+    /** Сохраняет штрихи в черновик тренировки. Пустой рисунок просто ничего не прикрепляет. */
+    fun applyDrawing() {
+        val state = _drawing.value
+        val draft = _draft.value
+        if (state != null && draft != null) {
+            _draft.value = draft.copy(drawing = Sketch(state.strokes))
+        }
+        _drawing.value = null
+        back()
+    }
+
+    /** Выход без сохранения: черновик остаётся с прежним рисунком. */
+    fun discardDrawing() {
+        _drawing.value = null
+        back()
+    }
+
+    fun removeDrawing() {
+        _draft.update { it?.copy(drawing = Sketch()) }
+    }
+
+    // --- Медиа упражнений ---
+
+    fun mediaFile(fileName: String): File = repo.mediaFile(fileName)
+
+    /** Копирует выбранный файл в хранилище приложения и вешает на упражнение. */
+    fun addMedia(exerciseIndex: Int, uri: Uri, mimeHint: String? = null) {
+        viewModelScope.launch {
+            when (val result = MediaFiles.import(getApplication(), uri, mimeHint)) {
+                is MediaImportResult.Ok -> {
+                    val imported = result.media
+                    // Файл мог исчезнуть, если сборка мусора прошла между копированием и записью.
+                    if (!MediaFiles.exists(getApplication(), imported.fileName)) {
+                        showMessage("Не удалось добавить файл, попробуйте снова")
+                        return@launch
+                    }
+                    updateExercise(exerciseIndex) { exercise ->
+                        exercise.copy(
+                            media = exercise.media + MediaDraft(
+                                kind = imported.kind,
+                                fileName = imported.fileName,
+                                mime = imported.mime,
+                                widthPx = imported.widthPx,
+                                heightPx = imported.heightPx,
+                                durationMs = imported.durationMs,
+                            ),
+                        )
+                    }
+                }
+
+                is MediaImportResult.TooBig -> showMessage(
+                    "Файл больше ${MediaFiles.formatSize(MediaFiles.MAX_VIDEO_BYTES)}: выберите другой",
+                )
+
+                MediaImportResult.Failed -> showMessage("Не удалось добавить файл")
+            }
+        }
+    }
+
+    fun removeMedia(exerciseIndex: Int, mediaIndex: Int) {
+        updateExercise(exerciseIndex) { exercise ->
+            exercise.copy(media = exercise.media.filterIndexed { index, _ -> index != mediaIndex })
+        }
+    }
+
+    fun openMedia(fileName: String, kind: String) = open(Screen.Media(fileName, kind))
 
     // --- Питание ---
 
@@ -285,11 +408,6 @@ class DiaryViewModel(application: Application) : AndroidViewModel(application) {
             if (id == 0L) flowOf(null) else repo.observeLatestMeasurement(id)
         }
 
-    fun measurementFor(date: LocalDate): Flow<Measurement?> =
-        _activeAthleteId.flatMapLatest { id ->
-            if (id == 0L) flowOf(null) else repo.observeMeasurement(id, date)
-        }
-
     fun saveMeasurement(measurement: Measurement) {
         viewModelScope.launch {
             val id = repo.saveMeasurement(measurement)
@@ -309,14 +427,39 @@ class DiaryViewModel(application: Application) : AndroidViewModel(application) {
 
     // --- Выгрузка ---
 
-    suspend fun buildExport(
+    /** Предпросмотр: таблицы и счётчики, без файлов и растеризации. */
+    suspend fun buildPreview(
         from: LocalDate,
         to: LocalDate,
         includeNutrition: Boolean,
         includeMeasurements: Boolean,
     ): ExportPayload? {
         val athlete = activeAthlete.value ?: return null
-        return repo.buildExport(athlete, from, to, includeNutrition, includeMeasurements)
+        return repo.buildPreview(athlete, from, to, includeNutrition, includeMeasurements)
+    }
+
+    /** Файлы отчёта собираются по нажатию кнопки: предпросмотр не ждёт упаковки. */
+    suspend fun buildFiles(
+        from: LocalDate,
+        to: LocalDate,
+        includeNutrition: Boolean,
+        includeMeasurements: Boolean,
+        note: String,
+    ): ExportFiles? {
+        val athlete = activeAthlete.value ?: return null
+        return repo.buildFiles(athlete, from, to, includeNutrition, includeMeasurements, note)
+    }
+
+    /** Комментарий к отчёту за период; null — ещё не писали. */
+    fun reportNote(from: LocalDate, to: LocalDate): Flow<String?> =
+        _activeAthleteId.flatMapLatest { id ->
+            if (id == 0L) flowOf(null) else repo.observeReportNote(id, from, to)
+        }
+
+    fun saveReportNote(from: LocalDate, to: LocalDate, text: String) {
+        val athleteId = activeAthleteId.value
+        if (athleteId == 0L) return
+        viewModelScope.launch { repo.saveReportNote(athleteId, from, to, text) }
     }
 
     // --- Сообщения ---

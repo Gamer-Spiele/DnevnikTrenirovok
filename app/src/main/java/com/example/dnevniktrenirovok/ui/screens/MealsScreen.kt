@@ -28,6 +28,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -35,6 +36,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.dnevniktrenirovok.data.Meal
@@ -42,9 +44,9 @@ import com.example.dnevniktrenirovok.data.MealTypes
 import com.example.dnevniktrenirovok.ui.DiaryViewModel
 import com.example.dnevniktrenirovok.ui.components.EmptyHint
 import com.example.dnevniktrenirovok.ui.components.NumberField
+import com.example.dnevniktrenirovok.ui.components.NutritionTotalsRow
 import com.example.dnevniktrenirovok.ui.components.SectionCard
 import com.example.dnevniktrenirovok.ui.nutritionTotals
-import com.example.dnevniktrenirovok.ui.summaryLine
 import com.example.dnevniktrenirovok.util.Dates
 import com.example.dnevniktrenirovok.util.Format
 import com.example.dnevniktrenirovok.util.Numbers
@@ -60,8 +62,10 @@ fun MealsScreen(vm: DiaryViewModel, dateIso: String) {
     var creating by remember { mutableStateOf(false) }
 
     Scaffold(
+        containerColor = Color.Transparent,
         topBar = {
             TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
                 title = {
                     Column {
                         Text("Питание", style = MaterialTheme.typography.titleMedium)
@@ -96,9 +100,10 @@ fun MealsScreen(vm: DiaryViewModel, dateIso: String) {
             val totals = meals.nutritionTotals()
             SectionCard {
                 Text("Итого за день", style = MaterialTheme.typography.titleMedium)
-                Text(totals.summaryLine(), style = MaterialTheme.typography.bodyLarge)
                 if (totals.isEmpty) {
                     EmptyHint("Калории появятся, когда добавите приёмы пищи или БЖУ.")
+                } else {
+                    NutritionTotalsRow(totals)
                 }
             }
 
@@ -139,7 +144,9 @@ private fun MealCard(meal: Meal, onClick: () -> Unit, onDelete: () -> Unit) {
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)),
+        shape = MaterialTheme.shapes.large,
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
     ) {
         Row(
             modifier = Modifier.padding(12.dp),

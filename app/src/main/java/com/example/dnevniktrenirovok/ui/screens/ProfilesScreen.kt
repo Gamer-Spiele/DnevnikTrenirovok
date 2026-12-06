@@ -26,6 +26,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -33,6 +34,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.dnevniktrenirovok.data.Athlete
@@ -50,8 +52,10 @@ fun ProfilesScreen(vm: DiaryViewModel) {
     var deleting by remember { mutableStateOf<Athlete?>(null) }
 
     Scaffold(
+        containerColor = Color.Transparent,
         topBar = {
             TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
                 title = { Text("Профили и подопечные") },
                 navigationIcon = {
                     IconButton(onClick = { vm.back() }) {
@@ -81,11 +85,13 @@ fun ProfilesScreen(vm: DiaryViewModel) {
             athletes.forEach { athlete ->
                 Card(
                     modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.large,
+                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
                     colors = CardDefaults.cardColors(
                         containerColor = if (athlete.id == activeId) {
                             MaterialTheme.colorScheme.primaryContainer
                         } else {
-                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+                            MaterialTheme.colorScheme.surface
                         },
                     ),
                 ) {
@@ -141,7 +147,7 @@ fun ProfilesScreen(vm: DiaryViewModel) {
             onSave = { name, note ->
                 val target = editing
                 if (target == null) {
-                    vm.createAthlete(name)
+                    vm.createAthlete(name, note)
                 } else {
                     vm.renameAthlete(target.id, name, note)
                 }

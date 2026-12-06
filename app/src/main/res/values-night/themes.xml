@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Тёмный вариант окна: родитель из values/themes.xml светлый, и до первого кадра
+    Compose фон окна оставался белым. Цвет совпадает с SurfaceDark из Color.kt,
+    чтобы не было вспышки при запуске и повороте экрана.
+-->
+<resources>
+
+    <style name="Theme.DnevnikTrenirovok" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#FF101612</item>
+    </style>
+</resources>

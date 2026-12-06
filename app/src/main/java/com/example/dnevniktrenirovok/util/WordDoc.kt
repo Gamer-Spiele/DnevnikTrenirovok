@@ -3,6 +3,7 @@ package com.example.dnevniktrenirovok.util
 import java.io.ByteArrayOutputStream
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
+import kotlin.math.min
 
 /**
  * Сборка настоящего документа Word (.docx) без внешних библиотек: формат — это zip
@@ -11,6 +12,9 @@ import java.util.zip.ZipOutputStream
  * Документ содержит заголовок, подзаголовок с периодом и по таблице на секцию:
  * рамки, залитая шапка, повтор шапки на новой странице, альбомная ориентация —
  * широкая таблица тренировок иначе не помещается по ширине.
+ *
+ * Рисунки от руки вставляются в конце документа отдельной секцией: PNG кладётся
+ * в `word/media/`, в тексте остаётся ссылка на часть.
  */
 object WordDoc {
 
@@ -20,20 +24,40 @@ object WordDoc {
     private const val LANDSCAPE_CONTENT_WIDTH = 16838 - 567 - 567
     private const val PORTRAIT_CONTENT_WIDTH = 11906 - 567 - 567
 
+    /** Один пиксель при 96 dpi в английских метрических единицах Word. */
+    private const val EMU_PER_PIXEL = 9525L
+
+    /** Один twip — 1/1440 дюйма, то есть 635 EMU. */
+    private const val EMU_PER_TWIP = 635L
+
     fun build(
         title: String,
         subtitle: String,
         tables: List<ExportTable>,
+        images: List<ReportImage> = emptyList(),
         landscape: Boolean = true,
+        note: String = "",
     ): ByteArray {
-        val document = buildDocument(title, subtitle, tables.filter { it.headers.isNotEmpty() }, landscape)
+        val document = buildDocument(
+            title = title,
+            subtitle = subtitle,
+            tables = tables.filter { it.headers.isNotEmpty() },
+            images = images,
+            landscape = landscape,
+            note = note,
+        )
         val output = ByteArrayOutputStream()
         ZipOutputStream(output).use { zip ->
-            zip.writeEntry("[Content_Types].xml", CONTENT_TYPES)
+            zip.writeEntry("[Content_Types].xml", contentTypes(images.isNotEmpty()))
             zip.writeEntry("_rels/.rels", ROOT_RELS)
-            zip.writeEntry("word/_rels/document.xml.rels", DOCUMENT_RELS)
+            zip.writeEntry("word/_rels/document.xml.rels", documentRels(images.size))
             zip.writeEntry("word/styles.xml", STYLES)
             zip.writeEntry("word/document.xml", document)
+            images.forEachIndexed { index, image ->
+                zip.putNextEntry(ZipEntry("word/media/image${index + 1}.png"))
+                zip.write(image.png)
+                zip.closeEntry()
+            }
         }
         return output.toByteArray()
     }
@@ -48,7 +72,9 @@ object WordDoc {
         title: String,
         subtitle: String,
         tables: List<ExportTable>,
+        images: List<ReportImage>,
         landscape: Boolean,
+        note: String,
     ): String = buildString {
         append(XML_HEADER)
         append("<w:document xmlns:w=\"$W_NS\" xmlns:r=\"$R_NS\"><w:body>")
@@ -56,7 +82,7 @@ object WordDoc {
         if (subtitle.isNotBlank()) {
             append(paragraph(subtitle, bold = false, size = 20, color = "595959", spaceAfter = 240))
         }
-        if (tables.isEmpty()) {
+        if (tables.isEmpty() && images.isEmpty() && note.isBlank()) {
             append(paragraph("Записей за период нет.", bold = false, size = 22, spaceAfter = 0))
         }
         tables.forEachIndexed { index, table ->
@@ -68,6 +94,29 @@ object WordDoc {
                 append(tableXml(table, landscape))
             }
         }
+        // Комментарий — обычный текст под таблицами: он не колонка и не строка таблицы.
+        if (note.isNotBlank()) {
+            append(paragraph("Комментарий", bold = true, size = 24, spaceAfter = 80))
+            note.lines().dropWhile { it.isBlank() }.dropLastWhile { it.isBlank() }.forEach { line ->
+                append(paragraph(line, bold = false, size = 21, spaceAfter = 40))
+            }
+        }
+        if (images.isNotEmpty()) {
+            append(paragraph("Рисунок от руки", bold = true, size = 24, spaceAfter = 80))
+            val contentWidth = (if (landscape) LANDSCAPE_CONTENT_WIDTH else PORTRAIT_CONTENT_WIDTH).toLong()
+            images.forEachIndexed { index, image ->
+                append(imageXml(image, index + 1, contentWidth * EMU_PER_TWIP))
+                append(
+                    paragraph(
+                        image.caption.ifBlank { "Рисунок ${index + 1}" },
+                        bold = false,
+                        size = 18,
+                        color = "595959",
+                        spaceAfter = 240,
+                    ),
+                )
+            }
+        }
         val width = if (landscape) 16838 else 11906
         val height = if (landscape) 11906 else 16838
         val orientation = if (landscape) "landscape" else "portrait"
@@ -77,6 +126,38 @@ object WordDoc {
                 " w:header=\"284\" w:footer=\"284\" w:gutter=\"0\"/></w:sectPr>",
         )
         append("</w:body></w:document>")
+    }
+
+    /** Встроенный рисунок: вписан в полосу набора, пропорции сохранены. */
+    private fun imageXml(image: ReportImage, index: Int, maxWidthEmu: Long): String {
+        val naturalWidth = image.widthPx.toLong().coerceAtLeast(1L) * EMU_PER_PIXEL
+        val naturalHeight = image.heightPx.toLong().coerceAtLeast(1L) * EMU_PER_PIXEL
+        val scale = min(1.0, maxWidthEmu.toDouble() / naturalWidth.toDouble())
+        val widthEmu = (naturalWidth * scale).toLong().coerceAtLeast(1L)
+        val heightEmu = (naturalHeight * scale).toLong().coerceAtLeast(1L)
+        val name = "Рисунок ${index}"
+        return buildString {
+            append("<w:p><w:pPr><w:spacing w:after=\"40\"/></w:pPr><w:r><w:drawing>")
+            append("<wp:inline distT=\"0\" distB=\"0\" distL=\"0\" distR=\"0\"")
+            append(" xmlns:wp=\"$WP_NS\">")
+            append("<wp:extent cx=\"$widthEmu\" cy=\"$heightEmu\"/>")
+            append("<wp:effectExtent l=\"0\" t=\"0\" r=\"0\" b=\"0\"/>")
+            append("<wp:docPr id=\"${index + 100}\" name=\"${escape(name)}\"/>")
+            append("<wp:cNvGraphicFramePr><a:graphicFrameLocks")
+            append(" xmlns:a=\"$A_NS\" noChangeAspect=\"1\"/></wp:cNvGraphicFramePr>")
+            append("<a:graphic xmlns:a=\"$A_NS\"><a:graphicData")
+            append(" uri=\"http://schemas.openxmlformats.org/drawingml/2006/picture\">")
+            append("<pic:pic xmlns:pic=\"$PIC_NS\">")
+            append("<pic:nvPicPr><pic:cNvPr id=\"${index + 200}\" name=\"${escape(name)}\"/>")
+            append("<pic:cNvPicPr/></pic:nvPicPr>")
+            append("<pic:blipFill><a:blip r:embed=\"").append(imageRelId(index)).append("\"/>")
+            append("<a:stretch><a:fillRect/></a:stretch></pic:blipFill>")
+            append("<pic:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/>")
+            append("<a:ext cx=\"$widthEmu\" cy=\"$heightEmu\"/></a:xfrm>")
+            append("<a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></pic:spPr>")
+            append("</pic:pic></a:graphicData></a:graphic>")
+            append("</wp:inline></w:drawing></w:r></w:p>")
+        }
     }
 
     private fun paragraph(
@@ -114,17 +195,31 @@ object WordDoc {
         widths.forEach { append("<w:gridCol w:w=\"$it\"/>") }
         append("</w:tblGrid>")
         append(rowXml(table.headers, widths, header = true))
-        table.rows.forEach { append(rowXml(it, widths, header = false)) }
+        table.rows.forEachIndexed { index, row ->
+            append(rowXml(row, widths, header = false, highlight = index in table.highlightRows))
+        }
         append("</w:tbl>")
     }
 
-    private fun rowXml(cells: List<String>, widths: List<Int>, header: Boolean): String = buildString {
+    /**
+     * @param highlight подсветка строки: так разминочные подходы видно в таблице,
+     * не добавляя им отдельного столбца с цветом.
+     */
+    private fun rowXml(
+        cells: List<String>,
+        widths: List<Int>,
+        header: Boolean,
+        highlight: Boolean = false,
+    ): String = buildString {
         append("<w:tr>")
         if (header) append("<w:trPr><w:tblHeader/></w:trPr>")
         cells.forEachIndexed { index, value ->
             append("<w:tc><w:tcPr>")
             append("<w:tcW w:w=\"${widths.getOrElse(index) { widths.last() }}\" w:type=\"dxa\"/>")
-            if (header) append("<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"DCE8DC\"/>")
+            when {
+                header -> append("<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"DCE8DC\"/>")
+                highlight -> append("<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"EFF6E9\"/>")
+            }
             append("</w:tcPr>")
             append("<w:p><w:pPr><w:spacing w:after=\"0\" w:before=\"0\"/></w:pPr><w:r><w:rPr>")
             append("<w:rFonts w:ascii=\"$FONT\" w:hAnsi=\"$FONT\" w:cs=\"$FONT\"/>")
@@ -162,21 +257,43 @@ object WordDoc {
         .replace("\"", "&quot;")
         .replace("'", "&apos;")
 
+    private fun contentTypes(withImages: Boolean): String = buildString {
+        append(XML_HEADER)
+        append("<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">")
+        append("<Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>")
+        append("<Default Extension=\"xml\" ContentType=\"application/xml\"/>")
+        if (withImages) append("<Default Extension=\"png\" ContentType=\"image/png\"/>")
+        append("<Override PartName=\"/word/document.xml\"")
+        append(" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/>")
+        append("<Override PartName=\"/word/styles.xml\"")
+        append(" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml\"/>")
+        append("</Types>")
+    }
+
+    private fun documentRels(imageCount: Int): String = buildString {
+        append(XML_HEADER)
+        append("<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">")
+        append("<Relationship Id=\"rId1\"")
+        append(" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\"")
+        append(" Target=\"styles.xml\"/>")
+        for (index in 1..imageCount) {
+            append("<Relationship Id=\"").append(imageRelId(index)).append('"')
+            append(" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/image\"")
+            append(" Target=\"media/image$index.png\"/>")
+        }
+        append("</Relationships>")
+    }
+
+    /** Идентификаторы рисунков начинаются с rId10: rId1 уже занят стилями. */
+    private fun imageRelId(index: Int): String = "rId${index + 9}"
+
     private const val W_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
     private const val R_NS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    private const val WP_NS = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
+    private const val A_NS = "http://schemas.openxmlformats.org/drawingml/2006/main"
+    private const val PIC_NS = "http://schemas.openxmlformats.org/drawingml/2006/picture"
 
     private const val XML_HEADER = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>"
-
-    private const val CONTENT_TYPES =
-        XML_HEADER +
-            "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">" +
-            "<Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>" +
-            "<Default Extension=\"xml\" ContentType=\"application/xml\"/>" +
-            "<Override PartName=\"/word/document.xml\"" +
-            " ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/>" +
-            "<Override PartName=\"/word/styles.xml\"" +
-            " ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml\"/>" +
-            "</Types>"
 
     private const val ROOT_RELS =
         XML_HEADER +
@@ -184,14 +301,6 @@ object WordDoc {
             "<Relationship Id=\"rId1\"" +
             " Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\"" +
             " Target=\"word/document.xml\"/>" +
-            "</Relationships>"
-
-    private const val DOCUMENT_RELS =
-        XML_HEADER +
-            "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">" +
-            "<Relationship Id=\"rId1\"" +
-            " Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\"" +
-            " Target=\"styles.xml\"/>" +
             "</Relationships>"
 
     private const val STYLES =

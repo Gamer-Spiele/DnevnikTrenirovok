@@ -1,40 +1,59 @@
 package com.example.dnevniktrenirovok.repo
 
+import android.content.Context
 import androidx.room.withTransaction
 import com.example.dnevniktrenirovok.data.Athlete
 import com.example.dnevniktrenirovok.data.DiaryDatabase
 import com.example.dnevniktrenirovok.data.Exercise
 import com.example.dnevniktrenirovok.data.ExerciseKinds
+import com.example.dnevniktrenirovok.data.ExerciseMedia
 import com.example.dnevniktrenirovok.data.ExerciseSet
 import com.example.dnevniktrenirovok.data.ExerciseWithSets
 import com.example.dnevniktrenirovok.data.Meal
 import com.example.dnevniktrenirovok.data.Measurement
+import com.example.dnevniktrenirovok.data.ReportNote
+import com.example.dnevniktrenirovok.data.SetKinds
 import com.example.dnevniktrenirovok.data.Workout
+import com.example.dnevniktrenirovok.data.WorkoutDrawing
 import com.example.dnevniktrenirovok.data.WorkoutStatuses
 import com.example.dnevniktrenirovok.data.WorkoutWithDetails
 import com.example.dnevniktrenirovok.util.Dates
+import com.example.dnevniktrenirovok.util.DrawingCodec
 import com.example.dnevniktrenirovok.util.Export
 import com.example.dnevniktrenirovok.util.ExportRow
-import com.example.dnevniktrenirovok.util.Numbers
-import com.example.dnevniktrenirovok.util.Nutrition
+import com.example.dnevniktrenirovok.util.ExportTable
+import com.example.dnevniktrenirovok.util.MediaFiles
 import com.example.dnevniktrenirovok.util.ReportTables
+import com.example.dnevniktrenirovok.util.Sketch
+import com.example.dnevniktrenirovok.util.SketchRaster
 import com.example.dnevniktrenirovok.util.WordDoc
+import com.example.dnevniktrenirovok.util.Xlsx
+import java.io.File
 import java.time.LocalDate
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 /**
  * Единственная точка доступа к базе: экраны не знают про Room.
  * Всё, что не заполнено пользователем, сохраняется как null.
+ *
+ * Медиафайлы лежат на диске, поэтому после каждой записи, меняющей состав упражнений,
+ * вызывается сборка мусора: файлы без строки в базе удаляются.
  */
-class DiaryRepository(private val db: DiaryDatabase) {
+class DiaryRepository(
+    private val db: DiaryDatabase,
+    private val context: Context,
+) {
 
     private val athletes = db.athleteDao()
     private val workouts = db.workoutDao()
     private val meals = db.mealDao()
     private val measurements = db.measurementDao()
+    private val reportNotes = db.reportNoteDao()
 
     private val selfAthleteLock = Mutex()
 
@@ -50,8 +69,13 @@ class DiaryRepository(private val db: DiaryDatabase) {
         }
     }
 
-    suspend fun createAthlete(name: String): Long =
-        athletes.insert(Athlete(name = name.trim()))
+    suspend fun createAthlete(name: String, note: String? = null): Long =
+        athletes.insert(
+            Athlete(
+                name = name.trim(),
+                note = note?.trim()?.takeIf { it.isNotEmpty() },
+            ),
+        )
 
     suspend fun renameAthlete(id: Long, name: String, note: String?) {
         athletes.rename(
@@ -61,7 +85,10 @@ class DiaryRepository(private val db: DiaryDatabase) {
         )
     }
 
-    suspend fun deleteAthlete(id: Long) = athletes.deleteSecondary(id)
+    suspend fun deleteAthlete(id: Long) {
+        athletes.deleteSecondary(id)
+        collectMediaGarbage()
+    }
 
     // --- Тренировки ---
 
@@ -70,8 +97,6 @@ class DiaryRepository(private val db: DiaryDatabase) {
 
     fun observeDayWorkouts(athleteId: Long, date: LocalDate): Flow<List<WorkoutWithDetails>> =
         workouts.observeDay(athleteId, Dates.iso(date))
-
-    fun observeWorkout(id: Long): Flow<WorkoutWithDetails?> = workouts.observeById(id)
 
     suspend fun workoutInput(id: Long): WorkoutInput? =
         workouts.findById(id)?.let { details ->
@@ -86,28 +111,35 @@ class DiaryRepository(private val db: DiaryDatabase) {
                 restMin = details.workout.restMin,
                 note = details.workout.note,
                 exercises = details.sortedExercises.map { it.toInput() },
+                drawing = DrawingCodec.decode(details.drawing?.strokes),
             )
         }
 
-    /** Содержимое последней тренировки до указанной даты — для кнопки «Из прошлой». */
+    /**
+     * Содержимое последней тренировки до указанной даты — для кнопки «Из прошлой».
+     * Фото и рисунок не копируются: они относятся к конкретному залу и конкретному дню.
+     */
     suspend fun lastWorkoutContent(athleteId: Long, date: LocalDate): WorkoutInput? {
         val last = workouts.findLastBefore(athleteId, Dates.iso(date)) ?: return null
-        val details = workouts.findById(last.id) ?: return null
-        return WorkoutInput(
-            athleteId = athleteId,
+        val source = workoutInput(last.id) ?: return null
+        return source.copy(
+            id = 0L,
             date = Dates.iso(date),
-            startTime = details.workout.startTime,
-            title = details.workout.title,
             status = WorkoutStatuses.PLANNED,
-            durationMin = details.workout.durationMin,
-            restMin = details.workout.restMin,
-            exercises = details.sortedExercises.map { it.toInput() },
+            drawing = Sketch(),
+            exercises = source.exercises.map { it.copy(id = 0L, media = emptyList()) },
         )
     }
 
-    suspend fun saveWorkout(input: WorkoutInput): Long = db.withTransaction { writeWorkout(input) }
+    suspend fun saveWorkout(input: WorkoutInput): Long {
+        val id = db.withTransaction { writeWorkout(input) }
+        collectMediaGarbage()
+        return id
+    }
 
     private suspend fun writeWorkout(input: WorkoutInput): Long {
+        // Дата создания не должна съезжать при каждом сохранении правок.
+        val createdAt = if (input.id == 0L) null else workouts.createdAt(input.id)
         val entity = Workout(
             id = input.id,
             athleteId = input.athleteId,
@@ -118,6 +150,7 @@ class DiaryRepository(private val db: DiaryDatabase) {
             durationMin = input.durationMin,
             restMin = input.restMin,
             note = input.note?.trim()?.takeIf { it.isNotEmpty() },
+            createdAt = createdAt ?: System.currentTimeMillis(),
         )
         val workoutId = if (input.id == 0L) {
             workouts.insert(entity)
@@ -125,24 +158,32 @@ class DiaryRepository(private val db: DiaryDatabase) {
             workouts.update(entity)
             input.id
         }
-        // Состав упражнений перезаписывается целиком: так не остаётся «висячих» подходов.
-        workouts.deleteExercisesOf(workoutId)
+
+        // Упражнения правятся по id, а не перезаписываются целиком: иначе медиа,
+        // привязанное к упражнению, терялось бы при каждом сохранении.
+        val existing = workouts.findExercises(workoutId).associateBy { it.id }
+        val kept = HashSet<Long>()
         var position = 0
         for (exercise in input.exercises) {
             if (!exercise.hasData) continue
-            val exerciseId = workouts.insertExercises(
-                listOf(
-                    Exercise(
-                        workoutId = workoutId,
-                        name = exercise.name?.trim()?.takeIf { it.isNotEmpty() },
-                        kind = exercise.kind,
-                        restMin = exercise.restMin,
-                        note = exercise.note?.trim()?.takeIf { it.isNotEmpty() },
-                        position = position++,
-                    ),
-                ),
-            ).first()
+            val base = Exercise(
+                workoutId = workoutId,
+                name = exercise.name?.trim()?.takeIf { it.isNotEmpty() },
+                kind = exercise.kind,
+                restMin = exercise.restMin,
+                note = exercise.note?.trim()?.takeIf { it.isNotEmpty() },
+                position = position++,
+            )
+            val exerciseId = if (exercise.id != 0L && existing.containsKey(exercise.id)) {
+                workouts.updateExercise(base.copy(id = exercise.id))
+                exercise.id
+            } else {
+                workouts.insertExercises(listOf(base)).first()
+            }
+            kept += exerciseId
+
             val filledSets = exercise.sets.filter { it.hasData }
+            workouts.deleteSetsOf(exerciseId)
             if (filledSets.isNotEmpty()) {
                 workouts.insertSets(
                     filledSets.mapIndexed { index, set ->
@@ -154,17 +195,60 @@ class DiaryRepository(private val db: DiaryDatabase) {
                             distanceM = set.distanceM,
                             timeMin = set.timeMin,
                             restMin = set.restMin,
+                            kind = set.kind?.takeIf { it.isNotBlank() },
+                            series = set.series.coerceIn(1, SetKinds.MAX_SERIES),
+                        )
+                    },
+                )
+            }
+
+            // Медиа: строки переписываются, файлы остаются те же — их имена в черновике.
+            workouts.deleteMediaOf(exerciseId)
+            if (exercise.media.isNotEmpty()) {
+                workouts.insertMedia(
+                    exercise.media.mapIndexed { index, media ->
+                        ExerciseMedia(
+                            exerciseId = exerciseId,
+                            kind = media.kind,
+                            fileName = media.fileName,
+                            mime = media.mime,
+                            widthPx = media.widthPx,
+                            heightPx = media.heightPx,
+                            durationMs = media.durationMs,
+                            position = index,
                         )
                     },
                 )
             }
         }
+        existing.keys.filter { it !in kept }.forEach { workouts.deleteExercise(it) }
+
+        if (input.drawing.isEmpty) {
+            workouts.deleteDrawing(workoutId)
+        } else {
+            workouts.upsertDrawing(
+                WorkoutDrawing(workoutId = workoutId, strokes = DrawingCodec.encode(input.drawing)),
+            )
+        }
         return workoutId
     }
 
-    suspend fun deleteWorkout(id: Long) = workouts.delete(id)
+    suspend fun deleteWorkout(id: Long) {
+        workouts.delete(id)
+        collectMediaGarbage()
+    }
 
     suspend fun setWorkoutStatus(id: Long, status: String?) = workouts.setStatus(id, status)
+
+    // --- Медиа ---
+
+    fun mediaFile(fileName: String): File = MediaFiles.file(context, fileName)
+
+    /** Удаляет файлы, на которые не ссылается ни одно упражнение. */
+    suspend fun collectMediaGarbage(): Int = withContext(Dispatchers.IO) {
+        val referenced = workouts.allMediaFileNames().toSet()
+        MediaFiles.garbageCollect(context, referenced)
+    }
 
     // --- Питание ---
 
@@ -190,26 +274,113 @@ class DiaryRepository(private val db: DiaryDatabase) {
     fun observeLatestMeasurement(athleteId: Long): Flow<Measurement?> =
         measurements.observeLatest(athleteId)
 
-    fun observeMeasurement(athleteId: Long, date: LocalDate): Flow<Measurement?> =
-        measurements.observeByDate(athleteId, Dates.iso(date))
-
     suspend fun saveMeasurement(measurement: Measurement): Long? {
         if (!measurement.hasAnyValue && measurement.note.isNullOrBlank()) return null
-        val existing = measurements.findByDate(measurement.athleteId, measurement.date)
-        return measurements.upsert(measurement.copy(id = existing?.id ?: 0L))
+        // Дата могла измениться: пара «профиль + дата» уникальна, поэтому запись
+        // на целевой день заменяется, а редактируемая сохраняет свой id и уезжает на новый день.
+        val target = measurements.findByDate(measurement.athleteId, measurement.date)
+        if (measurement.id != 0L && target != null && target.id != measurement.id) {
+            measurements.delete(target.id)
+        }
+        return measurements.upsert(measurement.copy(id = target?.id ?: measurement.id))
     }
 
     suspend fun deleteMeasurement(id: Long) = measurements.delete(id)
 
+    // --- Комментарий к отчёту ---
+
+    /** Текст комментария за период; null, если его ещё не писали. */
+    fun observeReportNote(athleteId: Long, from: LocalDate, to: LocalDate): Flow<String?> =
+        reportNotes.observeText(athleteId, Dates.iso(from), Dates.iso(to))
+
+    /**
+     * Пустой текст удаляет запись: комментарий «из пробелов» считался бы заполненным
+     * и попадал в отчёт пустым блоком.
+     */
+    suspend fun saveReportNote(athleteId: Long, from: LocalDate, to: LocalDate, text: String) {
+        val fromDate = Dates.iso(from)
+        val toDate = Dates.iso(to)
+        if (text.isBlank()) {
+            reportNotes.delete(athleteId, fromDate, toDate)
+        } else {
+            reportNotes.upsert(
+                ReportNote(
+                    athleteId = athleteId,
+                    fromDate = fromDate,
+                    toDate = toDate,
+                    text = text.trimEnd(),
+                ),
+            )
+        }
+    }
+
     // --- Выгрузка ---
 
-    suspend fun buildExport(
+    /**
+     * Предпросмотр отчёта: таблицы и счётчики. Рисунки не растеризуются —
+     * предпросмотр должен появляться сразу, даже если за месяц десяток схем.
+     */
+    suspend fun buildPreview(
         athlete: Athlete,
         from: LocalDate,
         to: LocalDate,
         includeNutrition: Boolean,
         includeMeasurements: Boolean,
-    ): ExportPayload {
+    ): ExportPayload = withContext(Dispatchers.Default) {
+        val report = collectReport(athlete, from, to, includeNutrition, includeMeasurements)
+        ExportPayload(title = report.title, counts = report.counts, tables = report.tables)
+    }
+
+    /**
+     * Файлы отчёта: собираются по нажатию кнопки, поэтому растеризация рисунков
+     * и упаковка `.xlsx`/`.docx` не тормозят экран при смене периода.
+     */
+    suspend fun buildFiles(
+        athlete: Athlete,
+        from: LocalDate,
+        to: LocalDate,
+        includeNutrition: Boolean,
+        includeMeasurements: Boolean,
+        note: String,
+    ): ExportFiles = withContext(Dispatchers.Default) {
+        val report = collectReport(athlete, from, to, includeNutrition, includeMeasurements)
+        // Рисунки периода: у каждой тренировки свой рисунок, в отчёт попадают все.
+        val images = report.details.mapNotNull { item ->
+            val sketch = DrawingCodec.decode(item.drawing?.strokes)
+            if (sketch.isEmpty) return@mapNotNull null
+            val rendered = SketchRaster.render(sketch) ?: return@mapNotNull null
+            val date = Dates.parseOrNull(item.workout.date) ?: from
+            rendered.copy(caption = "${Dates.full(date)} — ${item.displayTitleForReport()}")
+        }
+        ExportFiles(
+            csv = Export.tablesToCsv(report.tables),
+            xlsx = Xlsx.build(report.tables, note),
+            docx = WordDoc.build(
+                title = "Дневник тренировок — ${athlete.name}",
+                subtitle = report.period,
+                tables = report.tables,
+                images = images,
+                note = note,
+            ),
+        )
+    }
+
+    /** Всё, что нужно и предпросмотру, и файлам: читается из базы один раз. */
+    private class Report(
+        val title: String,
+        val period: String,
+        val tables: List<ExportTable>,
+        val details: List<WorkoutWithDetails>,
+        val counts: ExportCounts,
+    )
+
+    private suspend fun collectReport(
+        athlete: Athlete,
+        from: LocalDate,
+        to: LocalDate,
+        includeNutrition: Boolean,
+        includeMeasurements: Boolean,
+    ): Report {
         val details = workouts.observeRange(athlete.id, Dates.iso(from), Dates.iso(to)).first()
         val rows = details.flatMap { it.toExportRows() }
         val period = periodLabel(from, to)
@@ -226,75 +397,36 @@ class DiaryRepository(private val db: DiaryDatabase) {
             emptyList()
         }
 
-        // Один набор таблиц уходит и в CSV, и в Word: оба файла показывают одно и то же.
+        // Таблицы собираются в одном месте: предпросмотр и файлы показывают одно и то же.
         val workoutTable = Export.workoutTable(rows)
         val nutritionTable = if (includeNutrition) ReportTables.nutrition(mealList) else null
-        val measurementTable = if (includeMeasurements) ReportTables.measurements(measurementList) else null
-        val tables = listOfNotNull(workoutTable, nutritionTable, measurementTable)
-
-        val text = buildString {
-            appendLine("Дневник тренировок — ${athlete.name}")
-            appendLine(period)
-            appendLine()
-            if (rows.isEmpty()) {
-                appendLine("Тренировки: нет записей")
-            } else {
-                append(Export.rowsToText(rows))
-            }
-            if (nutritionTable != null) {
-                appendLine()
-                append(ReportTables.sectionText(nutritionTable))
-                val lines = nutritionLines(mealList)
-                if (lines.isNotEmpty()) {
-                    appendLine("Итого за день:")
-                    lines.forEach { appendLine(it) }
-                }
-            }
-            if (measurementTable != null) {
-                appendLine()
-                append(ReportTables.sectionText(measurementTable))
-            }
+        val totalsTable = if (includeNutrition && mealList.isNotEmpty()) {
+            ReportTables.nutritionTotals(mealList)
+        } else {
+            null
         }
+        val measurementTable = if (includeMeasurements) ReportTables.measurements(measurementList) else null
+        val tables = listOfNotNull(workoutTable, nutritionTable, totalsTable, measurementTable)
 
-        return ExportPayload(
+        // Сколько тренировок с рисунком: считать байты для этого не нужно.
+        val drawings = details.count { !it.drawing?.strokes.isNullOrBlank() }
+
+        return Report(
             title = "Дневник — ${athlete.name}, $period",
-            text = text.trimEnd() + "\n",
-            csv = Export.tablesToCsv(tables),
-            docx = WordDoc.build(
-                title = "Дневник тренировок — ${athlete.name}",
-                subtitle = period,
-                tables = tables,
-            ),
+            period = period,
+            tables = tables,
+            details = details,
             counts = ExportCounts(
                 workouts = details.size,
                 meals = mealList.size,
                 measurements = measurementList.size,
+                drawing = drawings > 0,
             ),
         )
     }
 
-    private fun nutritionLines(mealList: List<Meal>): List<String> =
-        mealList.groupBy { it.date }
-            .toSortedMap()
-            .mapNotNull { (date, dayMeals) ->
-                val totals = Nutrition.totals(
-                    dayMeals.map {
-                        Nutrition.Entry(
-                            kcal = it.kcal,
-                            proteinG = it.proteinG,
-                            fatG = it.fatG,
-                            carbsG = it.carbsG,
-                        )
-                    },
-                )
-                if (totals.isEmpty) return@mapNotNull null
-                val day = Dates.parseOrNull(date)?.let { Dates.short(it) } ?: date
-                val kcal = Numbers.format(totals.kcal, 0)
-                val protein = Numbers.format(totals.proteinG, 0)
-                val fat = Numbers.format(totals.fatG, 0)
-                val carbs = Numbers.format(totals.carbsG, 0)
-                "$day — $kcal ккал (Б $protein / Ж $fat / У $carbs)"
-            }
+    private fun WorkoutWithDetails.displayTitleForReport(): String =
+        workout.title?.takeIf { it.isNotBlank() } ?: "Тренировка"
 
     private fun periodLabel(from: LocalDate, to: LocalDate): String = when {
         from == to -> Dates.full(from)
@@ -325,7 +457,8 @@ class DiaryRepository(private val db: DiaryDatabase) {
         for (item in exercises) {
             val name = item.exercise.name
             val kind = ExerciseKinds.label(item.exercise.kind)
-            val sets = item.sortedSets.filter { it.hasAnyValue }
+            // Разминочные идут первыми, рабочие за ними: так таблица читается сверху вниз.
+            val sets = item.orderedFilledSets
             if (sets.isEmpty()) {
                 rows += ExportRow(
                     date = date,
@@ -338,7 +471,9 @@ class DiaryRepository(private val db: DiaryDatabase) {
                     note = item.exercise.note,
                 )
             } else {
-                sets.forEachIndexed { index, set ->
+                // Номер подхода накапливается: серия из трёх занимает три номера одной строкой.
+                var position = 1
+                sets.forEach { set ->
                     rows += ExportRow(
                         date = date,
                         time = workout.startTime,
@@ -347,7 +482,9 @@ class DiaryRepository(private val db: DiaryDatabase) {
                         durationMin = workout.durationMin,
                         exercise = name,
                         kind = kind,
-                        setIndex = index + 1,
+                        setIndex = position,
+                        setKind = set.kind,
+                        series = set.repeats,
                         reps = set.reps,
                         weightKg = set.weightKg,
                         distanceM = set.distanceM,
@@ -355,6 +492,7 @@ class DiaryRepository(private val db: DiaryDatabase) {
                         restMin = set.restMin,
                         note = item.exercise.note,
                     )
+                    position += set.repeats
                 }
             }
         }
@@ -362,6 +500,7 @@ class DiaryRepository(private val db: DiaryDatabase) {
     }
 
     private fun ExerciseWithSets.toInput(): ExerciseInput = ExerciseInput(
+        id = exercise.id,
         name = exercise.name,
         kind = exercise.kind,
         restMin = exercise.restMin,
@@ -373,6 +512,18 @@ class DiaryRepository(private val db: DiaryDatabase) {
                 distanceM = it.distanceM,
                 timeMin = it.timeMin,
                 restMin = it.restMin,
+                kind = it.kind,
+                series = it.repeats,
+            )
+        },
+        media = sortedMedia.map {
+            MediaInput(
+                kind = it.kind,
+                fileName = it.fileName,
+                mime = it.mime,
+                widthPx = it.widthPx,
+                heightPx = it.heightPx,
+                durationMs = it.durationMs,
             )
         },
     )

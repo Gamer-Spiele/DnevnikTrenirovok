@@ -8,42 +8,46 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Share
-import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.dnevniktrenirovok.repo.ExportFiles
 import com.example.dnevniktrenirovok.repo.ExportPayload
 import com.example.dnevniktrenirovok.ui.DiaryViewModel
 import com.example.dnevniktrenirovok.ui.ExportShare
 import com.example.dnevniktrenirovok.ui.components.EmptyHint
+import com.example.dnevniktrenirovok.ui.components.PreviewSection
 import com.example.dnevniktrenirovok.ui.components.SectionCard
 import com.example.dnevniktrenirovok.util.Dates
 import java.time.LocalDate
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /** Период выгрузки: день, неделя или месяц вокруг выбранной даты. */
 private enum class ExportPeriod(val label: String) {
@@ -59,6 +63,9 @@ private enum class ExportPeriod(val label: String) {
     }
 }
 
+/** Пауза после последнего символа: не пишем в базу и не пересобираем отчёт на каждую букву. */
+private const val NOTE_DEBOUNCE_MS = 500L
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ExportScreen(vm: DiaryViewModel, dateIso: String) {
@@ -70,11 +77,30 @@ fun ExportScreen(vm: DiaryViewModel, dateIso: String) {
     var includeNutrition by remember { mutableStateOf(true) }
     var includeMeasurements by remember { mutableStateOf(true) }
     var payload by remember { mutableStateOf<ExportPayload?>(null) }
+    var busy by remember { mutableStateOf(false) }
 
     val range = remember(period, date) { period.range(date) }
 
+    // Комментарий хранится за профиль и период: у дня, недели и месяца он свой.
+    val storedNote by remember(vm, range) { vm.reportNote(range.first, range.second) }
+        .collectAsStateWithLifecycle(null)
+    var note by remember(range) { mutableStateOf<String?>(null) }
+    LaunchedEffect(storedNote) {
+        if (note == null && storedNote != null) note = storedNote
+    }
+    val noteText = note ?: storedNote.orEmpty()
+
+    LaunchedEffect(range, noteText) {
+        delay(NOTE_DEBOUNCE_MS)
+        // Сохраняем только то, что пользователь действительно правил: иначе открытие
+        // экрана переписывало бы запись тем же текстом.
+        if (note != null) vm.saveReportNote(range.first, range.second, noteText)
+    }
+
+    // Комментарий в таблицы не попадает, поэтому его набор не пересобирает предпросмотр:
+    // таблицы перечитываются только при смене периода или состава секций.
     LaunchedEffect(range, includeNutrition, includeMeasurements) {
-        payload = vm.buildExport(
+        payload = vm.buildPreview(
             from = range.first,
             to = range.second,
             includeNutrition = includeNutrition,
@@ -82,9 +108,33 @@ fun ExportScreen(vm: DiaryViewModel, dateIso: String) {
         )
     }
 
+    val scope = rememberCoroutineScope()
+
+    /** Файлы собираются по нажатию: предпросмотр не ждёт упаковки Word и Excel. */
+    fun send(failure: String, action: (ExportFiles) -> Boolean) {
+        if (busy) return
+        busy = true
+        scope.launch {
+            try {
+                val files = vm.buildFiles(
+                    from = range.first,
+                    to = range.second,
+                    includeNutrition = includeNutrition,
+                    includeMeasurements = includeMeasurements,
+                    note = noteText,
+                )
+                if (files == null || !action(files)) vm.showMessage(failure)
+            } finally {
+                busy = false
+            }
+        }
+    }
+
     Scaffold(
+        containerColor = Color.Transparent,
         topBar = {
             TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
                 title = { Text("Поделиться таблицей") },
                 navigationIcon = {
                     IconButton(onClick = { vm.back() }) {
@@ -140,44 +190,83 @@ fun ExportScreen(vm: DiaryViewModel, dateIso: String) {
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Text(
-                        text = current.text,
-                        style = MaterialTheme.typography.bodySmall,
-                        fontFamily = FontFamily.Monospace,
+                        text = "Таблицы прокручиваются вбок: на телефоне видны не все колонки сразу.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                }
+                // Каждая секция — настоящая таблица: колонки выровнены, числа под числами.
+                current.tables.forEach { table ->
+                    PreviewSection(table)
                 }
             }
 
-            Button(
-                onClick = {
-                    val data = payload ?: return@Button
-                    val sent = ExportShare.shareText(context, data.title, data.text)
-                    if (!sent) vm.showMessage("Не удалось открыть меню «Поделиться»")
-                },
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Icon(Icons.Default.Share, contentDescription = null)
-                Spacer(Modifier.width(8.dp))
-                Text("Отправить текстом")
+            // Свободный текст: идёт после таблиц, а не строкой в них.
+            SectionCard {
+                Text("Комментарий к отчёту", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    text = "Печатается под таблицами: что угодно — самочувствие, замечания, план. " +
+                        "В Excel это отдельный лист, в Word — абзац после таблиц.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedTextField(
+                    value = noteText,
+                    onValueChange = { note = it },
+                    label = { Text("Текст комментария") },
+                    minLines = 3,
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
 
             OutlinedButton(
+                enabled = !busy,
                 onClick = {
-                    val data = payload ?: return@OutlinedButton
+                    val fileName = "training-diary-${Dates.iso(range.first)}.xlsx"
+                    send("Не удалось отправить книгу Excel") { files ->
+                        ExportShare.shareXlsx(
+                            context,
+                            payload?.title ?: "Дневник тренировок",
+                            fileName,
+                            files.xlsx,
+                        )
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text("Отправить Excel (.xlsx)")
+            }
+
+            OutlinedButton(
+                enabled = !busy,
+                onClick = {
                     val fileName = "training-diary-${Dates.iso(range.first)}.csv"
-                    val sent = ExportShare.shareCsv(context, data.title, fileName, data.csv)
-                    if (!sent) vm.showMessage("Не удалось отправить CSV")
+                    send("Не удалось отправить CSV") { files ->
+                        ExportShare.shareCsv(
+                            context,
+                            payload?.title ?: "Дневник тренировок",
+                            fileName,
+                            files.csv,
+                        )
+                    }
                 },
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Text("Отправить файл CSV (Excel)")
+                Text("Отправить CSV (лёгкий файл для Excel)")
             }
 
             OutlinedButton(
+                enabled = !busy,
                 onClick = {
-                    val data = payload ?: return@OutlinedButton
                     val fileName = "training-diary-${Dates.iso(range.first)}.docx"
-                    val sent = ExportShare.shareDocx(context, data.title, fileName, data.docx)
-                    if (!sent) vm.showMessage("Не удалось отправить документ Word")
+                    send("Не удалось отправить документ Word") { files ->
+                        ExportShare.shareDocx(
+                            context,
+                            payload?.title ?: "Дневник тренировок",
+                            fileName,
+                            files.docx,
+                        )
+                    }
                 },
                 modifier = Modifier.fillMaxWidth(),
             ) {

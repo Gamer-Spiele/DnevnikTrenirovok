@@ -21,8 +21,6 @@ object Format {
     /** Время подхода в секундах как есть: «90 с». */
     fun seconds(value: Int?): String? = value?.let { "$it с" }
 
-    fun minutes(value: Int?): String? = value?.let { "$it мин" }
-
     /** Длительность в минутах, дробная часть не теряется: «1,5 мин», «60 мин». */
     fun minutesValue(minutes: Double?): String? =
         minutes?.let { Numbers.format(it, 2) }?.let { "$it мин" }
@@ -41,8 +39,6 @@ object Format {
     }
 
     fun weight(kg: Double?): String? = kg?.let { Numbers.format(it, 2) }?.let { "$it кг" }
-
-    fun reps(value: Int?): String? = value?.let { "$it повт." }
 
     fun sets(count: Int): String {
         val mod10 = count % 10
@@ -66,12 +62,19 @@ object Format {
         return "$count $word"
     }
 
+    /** Счётчик строк таблицы: «1 строка», «3 строки», «112 строк». */
+    fun rows(count: Int): String {
+        val mod10 = count % 10
+        val mod100 = count % 100
+        val word = when {
+            mod10 == 1 && mod100 != 11 -> "строка"
+            mod10 in 2..4 && mod100 !in 12..14 -> "строки"
+            else -> "строк"
+        }
+        return "$count $word"
+    }
+
     fun kcal(value: Double?): String? = value?.let { Numbers.format(it, 0) }?.let { "$it ккал" }
 
     fun grams(value: Double?): String? = value?.let { Numbers.format(it, 0) }?.let { "$it г" }
-
-    fun centimeters(value: Double?): String? = value?.let { Numbers.format(it, 1) }?.let { "$it см" }
-
-    fun valueWithUnit(value: Double?, unit: String, maxFraction: Int = 1): String? =
-        value?.let { Numbers.format(it, maxFraction) }?.let { "$it $unit" }
 }

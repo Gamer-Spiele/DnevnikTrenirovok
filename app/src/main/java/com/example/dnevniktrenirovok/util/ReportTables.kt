@@ -61,20 +61,32 @@ object ReportTables {
         return ExportTable(title = "Замеры", headers = Export.measurementHeaders, rows = rows)
     }
 
-    /** Текстовый блок: подпись секции и таблица с короткими датами. */
-    fun sectionText(table: ExportTable): String = buildString {
-        appendLine(table.title + ":")
-        if (table.isEmpty) {
-            appendLine("нет записей")
-        } else {
-            append(Export.tableToText(table.copy(rows = table.rows.map(::shortenDate))))
-        }
-    }
-
-    /** Первая колонка — дата в ISO; в текстовом виде она читается как «5 декабря». */
-    private fun shortenDate(row: List<String>): List<String> {
-        val first = row.firstOrNull() ?: return row
-        val date = Dates.parseOrNull(first) ?: return row
-        return listOf(Dates.short(date)) + row.drop(1)
+    /**
+     * Итоги питания по дням: одна строка на дату. Отдельная секция честнее вставки
+     * «Итого» внутрь таблицы приёмов пищи: у строки итогов нет ни продукта, ни БЖУ по позиции.
+     */
+    fun nutritionTotals(meals: List<Meal>): ExportTable {
+        val rows = meals.groupBy { it.date }
+            .toSortedMap()
+            .map { (date, dayMeals) ->
+                val totals = Nutrition.totals(
+                    dayMeals.map {
+                        Nutrition.Entry(
+                            kcal = it.kcal,
+                            proteinG = it.proteinG,
+                            fatG = it.fatG,
+                            carbsG = it.carbsG,
+                        )
+                    },
+                )
+                listOf(
+                    date,
+                    Numbers.format(totals.kcal, 0).orEmpty(),
+                    Numbers.format(totals.proteinG, 0).orEmpty(),
+                    Numbers.format(totals.fatG, 0).orEmpty(),
+                    Numbers.format(totals.carbsG, 0).orEmpty(),
+                )
+            }
+        return ExportTable(title = "Итоги питания", headers = Export.totalsHeaders, rows = rows)
     }
 }

@@ -6,21 +6,17 @@ import android.net.Uri
 import androidx.core.content.FileProvider
 import java.io.File
 
-/** Отправка таблицы через системное меню «Поделиться»: без интернета и разрешений. */
+/**
+ * Отправка готового файла отчёта через системное меню «Поделиться»:
+ * без интернета и без разрешений.
+ */
 object ExportShare {
 
     private const val DOCX_MIME =
         "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 
-    fun shareText(context: Context, subject: String, text: String): Boolean = runCatching {
-        val intent = Intent(Intent.ACTION_SEND).apply {
-            type = "text/plain"
-            putExtra(Intent.EXTRA_SUBJECT, subject)
-            putExtra(Intent.EXTRA_TEXT, text)
-        }
-        context.startActivity(Intent.createChooser(intent, "Отправить таблицу"))
-        true
-    }.getOrDefault(false)
+    private const val XLSX_MIME =
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
     fun shareCsv(context: Context, subject: String, fileName: String, csv: String): Boolean =
         runCatching {
@@ -47,6 +43,20 @@ object ExportShare {
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
             context.startActivity(Intent.createChooser(intent, "Отправить документ Word"))
+            true
+        }.getOrDefault(false)
+
+    /** Книга Excel: ширины колонок подобраны по содержимому. */
+    fun shareXlsx(context: Context, subject: String, fileName: String, xlsx: ByteArray): Boolean =
+        runCatching {
+            val uri = cacheFile(context, fileName) { it.writeBytes(xlsx) }
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = XLSX_MIME
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_SUBJECT, subject)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(Intent.createChooser(intent, "Отправить книгу Excel"))
             true
         }.getOrDefault(false)
 

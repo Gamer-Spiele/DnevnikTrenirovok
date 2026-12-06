@@ -7,6 +7,7 @@ import java.io.ByteArrayInputStream
 import java.util.zip.ZipInputStream
 import javax.xml.parsers.DocumentBuilderFactory
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -108,5 +109,41 @@ class WordDocTest {
         val document = unzip(WordDoc.build("Дневник", "", listOf(workoutTable))).getValue("word/document.xml")
         assertTrue(document.contains("<w:tblHeader/>"))
         assertTrue(document.contains("<w:b/>"))
+    }
+
+    @Test
+    fun `комментарий печатается после таблиц, а не внутри`() {
+        val document = unzip(
+            WordDoc.build(
+                title = "Дневник",
+                subtitle = "5 декабря 2026",
+                tables = listOf(workoutTable),
+                note = "Плечо не беспокоит.\n\nВес держим.",
+            ),
+        ).getValue("word/document.xml")
+
+        assertTrue(document.contains("Комментарий"))
+        assertTrue(document.contains("Плечо не беспокоит."))
+        assertTrue(document.contains("Вес держим."))
+        assertTrue(
+            "комментарий должен стоять после таблицы",
+            document.indexOf("</w:tbl>") < document.indexOf("Плечо не беспокоит."),
+        )
+        parse(document)
+    }
+
+    @Test
+    fun `пустой комментарий не добавляет заголовок`() {
+        val document = unzip(WordDoc.build("Дневник", "", listOf(workoutTable), note = "  \n ")).getValue("word/document.xml")
+        assertFalse(document.contains("Комментарий"))
+    }
+
+    @Test
+    fun `разминочная строка залита и в Word`() {
+        val highlighted = workoutTable.copy(highlightRows = setOf(0))
+        val document = unzip(WordDoc.build("Дневник", "", listOf(highlighted))).getValue("word/document.xml")
+        assertTrue(document.contains("w:fill=\"EFF6E9\""))
+        // Шапка остаётся своего цвета, заливка не переехала на неё.
+        assertTrue(document.contains("w:fill=\"DCE8DC\""))
     }
 }

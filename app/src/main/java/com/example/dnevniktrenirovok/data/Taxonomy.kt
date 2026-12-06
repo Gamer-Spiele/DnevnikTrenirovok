@@ -34,6 +34,31 @@ object ExerciseKinds {
     }
 }
 
+/** Тип медиа упражнения: от него зависит и миниатюра, и способ просмотра. */
+object MediaKinds {
+    const val IMAGE = "IMAGE"
+    const val VIDEO = "VIDEO"
+
+    fun isVideo(key: String?): Boolean = key == VIDEO
+}
+
+/**
+ * Разминочный подход отличается от рабочего только подписью в дневнике и отчёте:
+ * в базе это отдельное значение, чтобы разминку можно было показать отдельным блоком
+ * и выделить в таблице. Отсутствие значения — обычный рабочий подход.
+ */
+object SetKinds {
+    const val WARMUP = "WARMUP"
+    const val WORKING = "WORKING"
+
+    /** Предел серии: страховка от случайно введённого «999» в числовом поле. */
+    const val MAX_SERIES = 99
+
+    fun isWarmup(key: String?): Boolean = key == WARMUP
+
+    fun label(key: String?): String = if (isWarmup(key)) "Разминочный" else "Рабочий"
+}
+
 object MealTypes {
     const val BREAKFAST = "BREAKFAST"
     const val LUNCH = "LUNCH"

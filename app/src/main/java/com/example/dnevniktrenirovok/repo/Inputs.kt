@@ -1,5 +1,8 @@
 package com.example.dnevniktrenirovok.repo
 
+import com.example.dnevniktrenirovok.util.ExportTable
+import com.example.dnevniktrenirovok.util.Sketch
+
 /** Значения подхода из редактора. Все поля необязательны. */
 data class SetInput(
     val reps: Int? = null,
@@ -8,23 +11,39 @@ data class SetInput(
     /** Время выполнения подхода в минутах. */
     val timeMin: Double? = null,
     val restMin: Double? = null,
+    /** WARMUP или пусто — обычный рабочий подход. */
+    val kind: String? = null,
+    /** Сколько одинаковых подходов подряд записано одной строкой. */
+    val series: Int = 1,
 ) {
     val hasData: Boolean
         get() = reps != null || weightKg != null || distanceM != null ||
             timeMin != null || restMin != null
 }
 
-/** Упражнение из редактора. */
+/** Медиа упражнения из редактора: файл уже лежит в `filesDir/media`. */
+data class MediaInput(
+    val kind: String,
+    val fileName: String,
+    val mime: String? = null,
+    val widthPx: Int? = null,
+    val heightPx: Int? = null,
+    val durationMs: Long? = null,
+)
+
+/** Упражнение из редактора. [id] = 0 означает новое: по нему сохранение находит, что менять. */
 data class ExerciseInput(
+    val id: Long = 0L,
     val name: String? = null,
     val kind: String? = null,
     val restMin: Double? = null,
     val note: String? = null,
     val sets: List<SetInput> = emptyList(),
+    val media: List<MediaInput> = emptyList(),
 ) {
     val hasData: Boolean
         get() = !name.isNullOrBlank() || !note.isNullOrBlank() || kind != null ||
-            sets.any { it.hasData }
+            sets.any { it.hasData } || media.isNotEmpty()
 }
 
 /** Тренировка целиком. Обязательна только дата. */
@@ -39,6 +58,8 @@ data class WorkoutInput(
     val restMin: Double? = null,
     val note: String? = null,
     val exercises: List<ExerciseInput> = emptyList(),
+    /** Рисунок от руки; пустой рисунок означает «не приложен». */
+    val drawing: Sketch = Sketch(),
 )
 
 /** Сколько записей попало в отчёт — для предпросмотра. */
@@ -46,31 +67,28 @@ data class ExportCounts(
     val workouts: Int,
     val meals: Int,
     val measurements: Int,
+    val drawing: Boolean = false,
 ) {
-    fun summary(): String = "Тренировок: $workouts · Приёмов пищи: $meals · Замеров: $measurements"
+    fun summary(): String = buildString {
+        append("Тренировок: $workouts · Приёмов пищи: $meals · Замеров: $measurements")
+        if (drawing) append(" · Рисунок приложен")
+    }
 }
 
-/** Готовая выгрузка: текст в мессенджер, CSV для Excel, документ Word и счётчики. */
+/**
+ * Предпросмотр отчёта: готовые таблицы и счётчики. Файлы собираются отдельно
+ * и только по нажатию кнопки — упаковка `.xlsx`/`.docx` и растеризация рисунков
+ * не должны идти при каждом переключении периода.
+ */
 data class ExportPayload(
     val title: String,
-    val text: String,
-    val csv: String,
-    val docx: ByteArray,
     val counts: ExportCounts,
-) {
-    override fun equals(other: Any?): Boolean {
-        if (this === other) return true
-        if (other !is ExportPayload) return false
-        return title == other.title && text == other.text && csv == other.csv &&
-            docx.contentEquals(other.docx) && counts == other.counts
-    }
+    val tables: List<ExportTable>,
+)
 
-    override fun hashCode(): Int {
-        var result = title.hashCode()
-        result = 31 * result + text.hashCode()
-        result = 31 * result + csv.hashCode()
-        result = 31 * result + docx.contentHashCode()
-        result = 31 * result + counts.hashCode()
-        return result
-    }
-}
+/** Готовые файлы отчёта: CSV, книга Excel и документ Word. */
+data class ExportFiles(
+    val csv: String,
+    val xlsx: ByteArray,
+    val docx: ByteArray,
+)

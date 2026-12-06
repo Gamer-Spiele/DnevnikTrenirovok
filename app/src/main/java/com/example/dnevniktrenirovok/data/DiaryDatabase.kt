@@ -13,8 +13,11 @@ import androidx.room.RoomDatabase
         ExerciseSet::class,
         Meal::class,
         Measurement::class,
+        WorkoutDrawing::class,
+        ExerciseMedia::class,
+        ReportNote::class,
     ],
-    version = 3,
+    version = 5,
     exportSchema = false,
 )
 abstract class DiaryDatabase : RoomDatabase() {
@@ -26,6 +29,8 @@ abstract class DiaryDatabase : RoomDatabase() {
     abstract fun mealDao(): MealDao
 
     abstract fun measurementDao(): MeasurementDao
+
+    abstract fun reportNoteDao(): ReportNoteDao
 
     companion object {
         private const val DB_NAME = "training_diary.db"
@@ -40,7 +45,7 @@ abstract class DiaryDatabase : RoomDatabase() {
                     DiaryDatabase::class.java,
                     DB_NAME,
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                     .build()
                     .also { instance = it }
             }

@@ -21,8 +21,6 @@ object Numbers {
         return text.toIntOrNull()
     }
 
-    fun isNegative(raw: String?): Boolean = parseDoubleOrNull(raw)?.let { it < 0 } ?: false
-
     /** Оставляет цифры и не больше одного десятичного разделителя. */
     fun filterDecimal(input: String): String {
         val builder = StringBuilder()
