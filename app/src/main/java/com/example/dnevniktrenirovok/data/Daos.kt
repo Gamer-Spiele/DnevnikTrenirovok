@@ -84,6 +84,17 @@ interface WorkoutDao {
     @Update
     suspend fun updateExercise(exercise: Exercise)
 
+    /** Отметка выполнения упражнения одним тапом: переживает сохранение без черновика. */
+    @Query("UPDATE exercises SET done = :done WHERE id = :id")
+    suspend fun setExerciseDone(id: Long, done: Boolean)
+
+    @Query("UPDATE exercise_sets SET done = :done WHERE id = :id")
+    suspend fun setSetDone(id: Long, done: Boolean)
+
+    /** Отметка всех подходов упражнения разом: мастер-галочка упражнения. */
+    @Query("UPDATE exercise_sets SET done = :done WHERE exerciseId = :exerciseId")
+    suspend fun setSetsDoneOf(exerciseId: Long, done: Boolean)
+
     @Query("DELETE FROM exercise_sets WHERE exerciseId = :exerciseId")
     suspend fun deleteSetsOf(exerciseId: Long)
 

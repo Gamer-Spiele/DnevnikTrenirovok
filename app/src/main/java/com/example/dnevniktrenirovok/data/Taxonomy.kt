@@ -51,8 +51,11 @@ object SetKinds {
     const val WARMUP = "WARMUP"
     const val WORKING = "WORKING"
 
-    /** Предел серии: страховка от случайно введённого «999» в числовом поле. */
-    const val MAX_SERIES = 99
+    /**
+     * Предел кол-ва повторов подхода: страховка от случайно введённого «999».
+     * Ровно это значение принимает и `repeatCount`, и поле «Кол-во» в редакторе.
+     */
+    const val MAX_REPEATS = 99
 
     fun isWarmup(key: String?): Boolean = key == WARMUP
 

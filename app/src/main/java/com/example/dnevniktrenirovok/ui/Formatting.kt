@@ -19,7 +19,7 @@ fun ExerciseWithSets.displayName(): String =
 
 /**
  * «60 кг × 8», «82,5 кг × 8 ×3», «5 км», «1,5 мин», «отдых 2 мин» — только заполненные
- * параметры. «×3» означает серию: подход повторили три раза.
+ * параметры. «×3» — кол-во: подход повторён три раза.
  */
 fun ExerciseSet.describe(): String {
     val parts = ArrayList<String>(4)
@@ -31,42 +31,41 @@ fun ExerciseSet.describe(): String {
     Format.distance(distanceM)?.let { parts += it }
     Format.minutesValue(timeMin)?.let { parts += it }
     Format.restMinutes(restMin)?.let { parts += "отдых $it" }
-    if (parts.isEmpty()) return "—"
+    // Подход, отмеченный без цифр, — тоже запись: пустая ячейка выглядела бы как ошибка.
+    if (parts.isEmpty()) return if (done) "без цифр" else "—"
     val text = parts.joinToString(" · ")
     return if (repeats > 1) "$text ×$repeats" else text
 }
 
 /**
- * Строка подходов упражнения: разминка отдельной группой, рабочие подходы — россыпью.
- * Серия считается за несколько подходов, поэтому «3 подхода» при одной строке — норма.
+ * Короткая строка упражнения на экране дня: сколько подходов, сколько из них разминочных
+ * и сколько отмечено. Сами подходы перечислены строками ниже, поэтому их описание
+ * здесь не повторяется.
  */
-fun ExerciseWithSets.setsLine(): String {
-    val filled = orderedFilledSets
-    if (filled.isEmpty()) return "без подходов"
-    val warmup = filled.filter { SetKinds.isWarmup(it.kind) }
-    val working = filled.filterNot { SetKinds.isWarmup(it.kind) }
+fun ExerciseWithSets.progressLine(): String {
+    if (setCount == 0) return "без подходов"
+    // Разминочные считаются теми же повторами: кол-во из трёх — три разминочных подхода.
+    val warmup = orderedFilledSets.filter { SetKinds.isWarmup(it.kind) }.sumOf { it.repeats }
     val parts = ArrayList<String>(3)
-    parts += Format.sets(totalRepeats)
-    if (warmup.isNotEmpty()) {
-        parts += "разминка: " + warmup.joinToString(", ") { it.describe() }
-    }
-    if (working.isNotEmpty()) {
-        parts += working.joinToString(" / ") { it.describe() }
-    }
+    parts += Format.sets(setCount)
+    if (warmup > 0) parts += "$warmup разминочных"
+    parts += "выполнено $doneCount из $setCount"
     return parts.joinToString(" · ")
 }
 
 fun WorkoutWithDetails.summaryLine(): String {
     val exercises = sortedExercises
     if (exercises.isEmpty()) return "Без деталей — отметка дня"
-    val parts = ArrayList<String>(4)
+    val parts = ArrayList<String>(5)
     parts += Format.exercises(exercises.size)
     val warmup = exercises.sumOf { exercise ->
         exercise.orderedFilledSets.filter { SetKinds.isWarmup(it.kind) }.sumOf { it.repeats }
     }
-    val total = totalRepeats
+    val total = setCount
     if (total > 0) parts += Format.sets(total)
     if (warmup > 0) parts += "$warmup разминочных"
+    // Галочки ставит пользователь; в сводке прогресс виден только когда он есть.
+    if (doneSets > 0) parts += "выполнено $doneSets из $total"
     val duration = Format.minutesValue(workout.durationMin)
     if (duration != null) parts += duration
     if (workout.startTime != null) parts += workout.startTime

@@ -75,6 +75,12 @@ data class Exercise(
     val restMin: Double? = null,
     val note: String? = null,
     val position: Int = 0,
+    /**
+     * Упражнение отмечено выполненным: галочка ставится пользователем, а не выводится
+     * из подходов — упражнение без подходов тоже может быть сделано.
+     */
+    @ColumnInfo(defaultValue = "0")
+    val done: Boolean = false,
 )
 
 /**
@@ -106,19 +112,26 @@ data class ExerciseSet(
     val restMin: Double? = null,
     /** WARMUP или пусто (рабочий), см. [SetKinds]. */
     val kind: String? = null,
+    /** Подход отмечен выполненным во время тренировки. */
+    @ColumnInfo(defaultValue = "0")
+    val done: Boolean = false,
     /**
-     * Сколько одинаковых подходов подряд записано одной строкой: двенадцать повторов
-     * по семьдесят килограммов три раза — это одна строка с серией 3, а не три копии.
+     * Сколько раз подход повторён подряд. Двенадцать повторов по 70 кг трижды —
+     * одна строка с кол-вом 3, а не три копии. Пустое поле редактора означает 1.
      */
     @ColumnInfo(defaultValue = "1")
-    val series: Int = 1,
+    val repeatCount: Int = 1,
 ) {
-    /** Заполнен ли хотя бы один параметр подхода. */
+    /**
+     * Заполнен ли подход. Отметка выполнения тоже считается: подход, отмеченный
+     * без цифр, не должен пропадать из дневника и отчёта.
+     */
     val hasAnyValue: Boolean
-        get() = reps != null || weightKg != null || distanceM != null || timeMin != null || restMin != null
+        get() = reps != null || weightKg != null || distanceM != null ||
+            timeMin != null || restMin != null || done
 
-    /** Сколько раз подход реально выполнен: серия из трёх — это три подхода. */
-    val repeats: Int get() = series.coerceAtLeast(1)
+    /** Сколько подходов закрывает строка: кол-во из трёх — это три подхода. */
+    val repeats: Int get() = repeatCount.coerceIn(1, SetKinds.MAX_REPEATS)
 }
 
 /** Приём пищи. Калории можно не вводить — они считаются из БЖУ. */

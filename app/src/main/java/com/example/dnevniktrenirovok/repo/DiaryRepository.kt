@@ -117,7 +117,7 @@ class DiaryRepository(
 
     /**
      * Содержимое последней тренировки до указанной даты — для кнопки «Из прошлой».
-     * Фото и рисунок не копируются: они относятся к конкретному залу и конкретному дню.
+     * Фото, рисунок и отметки выполнения не копируются: они относятся к прошедшему дню.
      */
     suspend fun lastWorkoutContent(athleteId: Long, date: LocalDate): WorkoutInput? {
         val last = workouts.findLastBefore(athleteId, Dates.iso(date)) ?: return null
@@ -128,7 +128,7 @@ class DiaryRepository(
             status = WorkoutStatuses.PLANNED,
             drawing = Sketch(),
             exercises = source.exercises.map { it.copy(id = 0L, media = emptyList()) },
-        )
+        ).withProgressCleared()
     }
 
     suspend fun saveWorkout(input: WorkoutInput): Long {
@@ -173,6 +173,7 @@ class DiaryRepository(
                 restMin = exercise.restMin,
                 note = exercise.note?.trim()?.takeIf { it.isNotEmpty() },
                 position = position++,
+                done = exercise.done,
             )
             val exerciseId = if (exercise.id != 0L && existing.containsKey(exercise.id)) {
                 workouts.updateExercise(base.copy(id = exercise.id))
@@ -196,7 +197,8 @@ class DiaryRepository(
                             timeMin = set.timeMin,
                             restMin = set.restMin,
                             kind = set.kind?.takeIf { it.isNotBlank() },
-                            series = set.series.coerceIn(1, SetKinds.MAX_SERIES),
+                            done = set.done,
+                            repeatCount = set.repeatCount.coerceIn(1, SetKinds.MAX_REPEATS),
                         )
                     },
                 )
@@ -239,6 +241,22 @@ class DiaryRepository(
     }
 
     suspend fun setWorkoutStatus(id: Long, status: String?) = workouts.setStatus(id, status)
+
+    /**
+     * Отметка выполнения прямо из дневника: подход и упражнение обновляются одной строкой,
+     * поэтому галочка ставится и снимается без открытия редактора и без черновика.
+     */
+    suspend fun setSetDone(id: Long, done: Boolean) = workouts.setSetDone(id, done)
+
+    /**
+     * Галочка упражнения — мастер-переключатель: вместе с отметкой упражнения
+     * отмечаются или снимаются все его подходы. Транзакция нужна, чтобы в базе
+     * не появлялось промежуточное состояние «упражнение сделано, подходы нет».
+     */
+    suspend fun setExerciseDone(id: Long, done: Boolean) = db.withTransaction {
+        workouts.setExerciseDone(id, done)
+        workouts.setSetsDoneOf(id, done)
+    }
 
     // --- Медиа ---
 
@@ -469,9 +487,11 @@ class DiaryRepository(
                     exercise = name,
                     kind = kind,
                     note = item.exercise.note,
+                    // У строки без подходов колонка «Выполнено» — это отметка упражнения.
+                    setDone = item.exercise.done,
                 )
             } else {
-                // Номер подхода накапливается: серия из трёх занимает три номера одной строкой.
+                // Номер подхода накапливается: кол-во из трёх занимает три номера одной строкой.
                 var position = 1
                 sets.forEach { set ->
                     rows += ExportRow(
@@ -484,7 +504,8 @@ class DiaryRepository(
                         kind = kind,
                         setIndex = position,
                         setKind = set.kind,
-                        series = set.repeats,
+                        setDone = set.done,
+                        repeatCount = set.repeats,
                         reps = set.reps,
                         weightKg = set.weightKg,
                         distanceM = set.distanceM,
@@ -505,6 +526,7 @@ class DiaryRepository(
         kind = exercise.kind,
         restMin = exercise.restMin,
         note = exercise.note,
+        done = exercise.done,
         sets = sortedSets.map {
             SetInput(
                 reps = it.reps,
@@ -513,7 +535,8 @@ class DiaryRepository(
                 timeMin = it.timeMin,
                 restMin = it.restMin,
                 kind = it.kind,
-                series = it.repeats,
+                done = it.done,
+                repeatCount = it.repeats,
             )
         },
         media = sortedMedia.map {

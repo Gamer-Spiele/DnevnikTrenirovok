@@ -206,6 +206,9 @@ val MIGRATION_3_4 = object : Migration(3, 4) {
  * Обе новые колонки добавляются через `ALTER TABLE ... ADD COLUMN`: тип существующих
  * колонок не меняется, поэтому пересобирать таблицу подходов не нужно. Серия имеет
  * значение по умолчанию 1 — старые подходы остаются одиночными и рабочими.
+ *
+ * Серия отменена следующей миграцией [MIGRATION_5_6]: шаг 4 → 5 остаётся как есть,
+ * чтобы база версии 4 проходила через ту же схему, что была в версии 5.
  */
 val MIGRATION_4_5 = object : Migration(4, 5) {
     override fun migrate(db: SupportSQLiteDatabase) {
@@ -225,6 +228,82 @@ val MIGRATION_4_5 = object : Migration(4, 5) {
         db.execSQL(
             "CREATE INDEX IF NOT EXISTS `index_report_notes_athleteId` " +
                 "ON `report_notes` (`athleteId`)",
+        )
+    }
+}
+
+/**
+ * Версия 6: серия подходов убрана — она не использовалась.
+ *
+ * Колонку нельзя удалить на месте: `ALTER TABLE ... DROP COLUMN` появился только
+ * в SQLite 3.35, а на API 26 доступна 3.18. Поэтому таблица пересобирается тем же
+ * способом, что и в [MIGRATION_2_3]: данные уводятся в копию без ограничений,
+ * таблица создаётся заново и наполняется уже без `series`.
+ *
+ * Подходы с серией больше единицы не разворачиваются: каждая строка остаётся одним
+ * подходом, потому что сериями не пользовались.
+ */
+val MIGRATION_5_6 = object : Migration(5, 6) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("CREATE TABLE `_bak_exercise_sets` AS SELECT * FROM `exercise_sets`")
+        db.execSQL("DROP TABLE `exercise_sets`")
+
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `exercise_sets` (" +
+                "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                "`exerciseId` INTEGER NOT NULL, " +
+                "`position` INTEGER NOT NULL, " +
+                "`reps` INTEGER, " +
+                "`weightKg` REAL, " +
+                "`distanceM` REAL, " +
+                "`timeMin` REAL, " +
+                "`restMin` REAL, " +
+                "`kind` TEXT, " +
+                "FOREIGN KEY(`exerciseId`) REFERENCES `exercises`(`id`) " +
+                "ON UPDATE NO ACTION ON DELETE CASCADE )",
+        )
+        db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_exercise_sets_exerciseId` " +
+                "ON `exercise_sets` (`exerciseId`)",
+        )
+
+        db.execSQL(
+            "INSERT INTO `exercise_sets` (`id`, `exerciseId`, `position`, `reps`, `weightKg`, " +
+                "`distanceM`, `timeMin`, `restMin`, `kind`) " +
+                "SELECT `id`, `exerciseId`, `position`, `reps`, `weightKg`, " +
+                "`distanceM`, `timeMin`, `restMin`, `kind` FROM `_bak_exercise_sets`",
+        )
+
+        db.execSQL("DROP TABLE `_bak_exercise_sets`")
+    }
+}
+
+/**
+ * Версия 7: отметки выполнения.
+ *
+ * Подход и упражнение получают флаг `done`: во время тренировки видно, что уже сделано.
+ * Оба флага добавляются через `ALTER TABLE ... ADD COLUMN` со значением `0`, поэтому
+ * существующие записи остаются неотмеченными, а таблицы не пересобираются.
+ */
+val MIGRATION_6_7 = object : Migration(6, 7) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE `exercise_sets` ADD COLUMN `done` INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("ALTER TABLE `exercises` ADD COLUMN `done` INTEGER NOT NULL DEFAULT 0")
+    }
+}
+
+/**
+ * Версия 8: кол-во повторов подхода.
+ *
+ * Строка подхода может закрывать несколько одинаковых подходов: двенадцать повторов
+ * по 70 кг трижды вводятся один раз с кол-вом 3. Колонка добавляется через
+ * `ALTER TABLE ... ADD COLUMN` со значением `1`, поэтому старые подходы остаются
+ * одиночными и таблица не пересобирается.
+ */
+val MIGRATION_7_8 = object : Migration(7, 8) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            "ALTER TABLE `exercise_sets` ADD COLUMN `repeatCount` INTEGER NOT NULL DEFAULT 1",
         )
     }
 }

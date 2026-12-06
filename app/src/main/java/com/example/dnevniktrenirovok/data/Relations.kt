@@ -26,8 +26,14 @@ data class ExerciseWithSets(
                 filled.filterNot { SetKinds.isWarmup(it.kind) }
         }
 
-    /** Сколько подходов выполнено на самом деле: серия из трёх считается за три. */
-    val totalRepeats: Int get() = orderedFilledSets.sumOf { it.repeats }
+    /** Сколько подходов записано у упражнения: кол-во из трёх считается за три. */
+    val setCount: Int get() = orderedFilledSets.sumOf { it.repeats }
+
+    /** Сколько подходов уже отмечено выполненными, с учётом кол-ва. */
+    val doneCount: Int get() = orderedFilledSets.filter { it.done }.sumOf { it.repeats }
+
+    /** Все записанные подходы отмечены; у упражнения без подходов — false. */
+    val allSetsDone: Boolean get() = setCount > 0 && doneCount == setCount
 }
 
 data class WorkoutWithDetails(
@@ -39,8 +45,14 @@ data class WorkoutWithDetails(
 ) {
     val sortedExercises: List<ExerciseWithSets> get() = exercises.sortedBy { it.exercise.position }
 
-    /** Сколько подходов в тренировке с учётом серий. */
-    val totalRepeats: Int get() = sortedExercises.sumOf { it.totalRepeats }
+    /** Сколько подходов в тренировке: кол-во подходов учитывается. */
+    val setCount: Int get() = sortedExercises.sumOf { it.setCount }
+
+    /** Сколько подходов отмечено выполненными. */
+    val doneSets: Int get() = sortedExercises.sumOf { it.doneCount }
+
+    /** Сколько упражнений отмечено выполненными вручную. */
+    val doneExercises: Int get() = sortedExercises.count { it.exercise.done }
 
     /** Приложен ли рисунок от руки. */
     val hasDrawing: Boolean get() = !drawing?.strokes.isNullOrBlank()

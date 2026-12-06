@@ -7,8 +7,7 @@ import java.time.LocalDate
  * Одна строка таблицы тренировок. Таблица плоская: тренировка, упражнение и подход
  * идут отдельными строками, поэтому её одинаково удобно читать и в чате, и в Excel.
  *
- * Серия одинаковых подходов остаётся одной строкой: [series] показывает, сколько раз
- * подход повторили, а [setIndex] — номер первого подхода серии.
+ * Один подход — одна строка: [setIndex] — его номер внутри упражнения.
  */
 data class ExportRow(
     val date: LocalDate,
@@ -21,8 +20,10 @@ data class ExportRow(
     val setIndex: Int? = null,
     /** WARMUP или пусто: от этого зависит выделение строки в таблицах. */
     val setKind: String? = null,
-    /** Сколько одинаковых подходов подряд: серия из трёх даёт три подхода за одну строку. */
-    val series: Int = 1,
+    /** Подход отмечен выполненным; у строки без подходов — отметка упражнения. */
+    val setDone: Boolean = false,
+    /** Сколько одинаковых подходов закрывает строка: кол-во из трёх даёт три подхода. */
+    val repeatCount: Int = 1,
     val reps: Int? = null,
     val weightKg: Double? = null,
     val distanceM: Double? = null,
@@ -53,7 +54,7 @@ object Export {
 
     val workoutHeaders: List<String> = listOf(
         "Дата", "Время", "Статус", "Тренировка", "Мин", "Упражнение", "Тип",
-        "Подход", "Тип подхода", "Подходов в серии", "Повторы", "Вес, кг",
+        "Подход", "Тип подхода", "Выполнено", "Кол-во", "Повторы", "Вес, кг",
         "Дистанция, м", "Время, мин", "Отдых, мин", "Заметка",
     )
 
@@ -111,11 +112,11 @@ object Export {
         return "\"" + value.replace("\"", "\"\"") + "\""
     }
 
-    /** «1–3» для серии из трёх подходов: видно, какие номера она закрывает. */
-    fun setRange(first: Int?, series: Int): String {
+    /** «1–3» для кол-ва из трёх: видно, какие номера подходов закрывает строка. */
+    fun setRange(first: Int?, count: Int): String {
         if (first == null) return ""
-        val count = series.coerceAtLeast(1)
-        return if (count > 1) "$first–${first + count - 1}" else first.toString()
+        val repeats = count.coerceAtLeast(1)
+        return if (repeats > 1) "$first–${first + repeats - 1}" else first.toString()
     }
 
     /** Ячейки строки таблицы. Дата печатается в ISO: так строка сортируется в CSV и Excel. */
@@ -127,9 +128,12 @@ object Export {
         Numbers.format(durationMin, 2).orEmpty(),
         exercise.orEmpty(),
         kind.orEmpty(),
-        setRange(setIndex, series),
+        setRange(setIndex, repeatCount),
         if (setIndex == null) "" else SetKinds.label(setKind),
-        if (series > 1) series.toString() else "",
+        // Отметка выполнения: «да» вместо галочки, чтобы колонка читалась в CSV и Excel.
+        if (setDone) "да" else "",
+        // Кол-во пишется только когда повторов больше одного: единицы — шум в таблице.
+        if (repeatCount > 1) repeatCount.toString() else "",
         reps?.toString().orEmpty(),
         Numbers.format(weightKg, 2).orEmpty(),
         Numbers.format(distanceM, 1).orEmpty(),

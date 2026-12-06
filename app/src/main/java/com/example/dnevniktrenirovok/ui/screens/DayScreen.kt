@@ -20,6 +20,7 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -57,10 +58,11 @@ import com.example.dnevniktrenirovok.ui.components.MediaThumbnail
 import com.example.dnevniktrenirovok.ui.components.NutritionTotalsRow
 import com.example.dnevniktrenirovok.ui.components.SectionCard
 import com.example.dnevniktrenirovok.ui.components.SketchThumbnail
+import com.example.dnevniktrenirovok.ui.describe
 import com.example.dnevniktrenirovok.ui.displayName
 import com.example.dnevniktrenirovok.ui.displayTitle
 import com.example.dnevniktrenirovok.ui.nutritionTotals
-import com.example.dnevniktrenirovok.ui.setsLine
+import com.example.dnevniktrenirovok.ui.progressLine
 import com.example.dnevniktrenirovok.ui.summaryLine
 import com.example.dnevniktrenirovok.util.Dates
 import com.example.dnevniktrenirovok.util.DrawingCodec
@@ -134,6 +136,8 @@ fun DayScreen(vm: DiaryViewModel, dateIso: String) {
                         onEdit = { vm.openWorkoutEditor(details.workout.id, date) },
                         onDelete = { workoutToDelete = details },
                         onOpenMedia = vm::openMedia,
+                        onSetDone = vm::setSetDone,
+                        onExerciseDone = vm::setExerciseDone,
                         onStatusChange = { status ->
                             vm.setWorkoutStatus(
                                 details.workout.id,
@@ -182,6 +186,8 @@ private fun WorkoutCard(
     onEdit: () -> Unit,
     onDelete: () -> Unit,
     onOpenMedia: (String, String) -> Unit,
+    onSetDone: (Long, Boolean) -> Unit,
+    onExerciseDone: (Long, Boolean) -> Unit,
     onStatusChange: (String) -> Unit,
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
@@ -212,7 +218,12 @@ private fun WorkoutCard(
             }
 
             details.sortedExercises.forEach { exercise ->
-                ExerciseRow(exercise = exercise, onOpenMedia = onOpenMedia)
+                ExerciseRow(
+                    exercise = exercise,
+                    onOpenMedia = onOpenMedia,
+                    onSetDone = onSetDone,
+                    onExerciseDone = onExerciseDone,
+                )
             }
 
             details.drawing?.let { drawing ->
@@ -272,14 +283,44 @@ private fun WorkoutStatusMenu(
 }
 
 @Composable
-private fun ExerciseRow(exercise: ExerciseWithSets, onOpenMedia: (String, String) -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(exercise.displayName(), style = MaterialTheme.typography.bodyMedium)
-        Text(
-            text = exercise.setsLine(),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+private fun ExerciseRow(
+    exercise: ExerciseWithSets,
+    onOpenMedia: (String, String) -> Unit,
+    onSetDone: (Long, Boolean) -> Unit,
+    onExerciseDone: (Long, Boolean) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        // Галочка упражнения стоит первой и отмечается вручную: упражнение без подходов
+        // тоже может быть сделано. Подходы отмечаются строками ниже, одним тапом.
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(
+                checked = exercise.exercise.done,
+                onCheckedChange = { onExerciseDone(exercise.exercise.id, it) },
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(exercise.displayName(), style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    text = exercise.progressLine(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        exercise.orderedFilledSets.forEach { set ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(checked = set.done, onCheckedChange = { onSetDone(set.id, it) })
+                Text(
+                    text = set.describe(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (set.done) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
         if (exercise.media.isNotEmpty()) {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 exercise.sortedMedia.forEach { media ->

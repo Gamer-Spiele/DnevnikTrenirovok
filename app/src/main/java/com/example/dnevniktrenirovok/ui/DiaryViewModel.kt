@@ -161,6 +161,16 @@ class DiaryViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { repo.deleteWorkout(id) }
     }
 
+    /** Отметка выполнения прямо из дневника: черновик редактора при этом не трогается. */
+    fun setSetDone(id: Long, done: Boolean) {
+        viewModelScope.launch { repo.setSetDone(id, done) }
+    }
+
+    /** Галочка упражнения на экране дня отмечает или снимает все его подходы. */
+    fun setExerciseDone(id: Long, done: Boolean) {
+        viewModelScope.launch { repo.setExerciseDone(id, done) }
+    }
+
     // --- Редактор тренировки ---
 
     private val _draft = MutableStateFlow<WorkoutDraft?>(null)
@@ -205,6 +215,10 @@ class DiaryViewModel(application: Application) : AndroidViewModel(application) {
     fun updateExercise(index: Int, transform: (ExerciseDraft) -> ExerciseDraft) = updateDraft { draft ->
         draft.copy(exercises = draft.exercises.mapIndexed { i, exercise -> if (i == index) transform(exercise) else exercise })
     }
+
+    /** Галочка упражнения отмечает или снимает все его заполненные подходы. */
+    fun setDraftExerciseDone(index: Int, done: Boolean) =
+        updateExercise(index) { it.withDone(done) }
 
     fun addSet(exerciseIndex: Int, warmup: Boolean = false) = updateExercise(exerciseIndex) {
         it.copy(

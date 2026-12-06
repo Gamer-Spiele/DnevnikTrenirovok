@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -391,7 +392,6 @@ private fun ExerciseEditor(
 
         SetGroup(
             title = "Разминочные подходы",
-            hint = "Перед рабочими: в отчёте они выделены и не смешиваются с рабочими",
             sets = warmups,
             exerciseIndex = index,
             vm = vm,
@@ -400,12 +400,13 @@ private fun ExerciseEditor(
 
         SetGroup(
             title = "Рабочие подходы",
-            hint = null,
             sets = working,
             exerciseIndex = index,
             vm = vm,
             warmup = false,
         )
+
+        ExerciseProgress(exercise = exercise, index = index, vm = vm)
 
         OutlinedTextField(
             value = exercise.note,
@@ -420,41 +421,72 @@ private fun ExerciseEditor(
 }
 
 /**
+ * Прогресс упражнения: сколько подходов уже отмечено и галочка самого упражнения.
+ *
+ * Галочка — мастер-переключатель: она отмечает все заполненные подходы упражнения
+ * и снимает их, когда её снимают. Отдельная галочка подхода обратно упражнение
+ * не трогает: частично сделанное упражнение — нормальное состояние.
+ */
+@Composable
+private fun ExerciseProgress(
+    exercise: ExerciseDraft,
+    index: Int,
+    vm: DiaryViewModel,
+) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Checkbox(
+            checked = exercise.done,
+            onCheckedChange = { value -> vm.setDraftExerciseDone(index, value) },
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text("Упражнение выполнено", style = MaterialTheme.typography.bodyMedium)
+            Text(
+                text = if (exercise.filledSets == 0) {
+                    "Подходов нет — отметка относится к упражнению целиком"
+                } else {
+                    "Отмечено ${exercise.doneSets} из ${exercise.filledSets}"
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+/**
  * Один блок подходов упражнения: заголовок с количеством, кнопка добавления
- * и строки. Номер подхода считается внутри блока — так же, как в отчёте.
+ * и строки. Номер считается внутри блока: это место строки в блоке, а не данные.
+ *
+ * Кнопка добавления стоит в заголовке, пока подходов нет. Как только появилась
+ * хотя бы одна строка, она уходит под список и растягивается на всю ширину:
+ * так под ней не остаётся пустого места, а новый подход добавляется там, где кончился список.
  */
 @Composable
 private fun SetGroup(
     title: String,
-    hint: String?,
     sets: List<IndexedValue<SetDraft>>,
     exerciseIndex: Int,
     vm: DiaryViewModel,
     warmup: Boolean,
 ) {
+    val label = if (warmup) "Разминка" else "Подход"
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = if (sets.isEmpty()) title else "$title: ${sets.size}",
-                    style = MaterialTheme.typography.titleSmall,
-                )
-                if (hint != null) {
-                    Text(
-                        text = hint,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+            Text(
+                text = if (sets.isEmpty()) title else "$title: ${sets.size}",
+                style = MaterialTheme.typography.titleSmall,
+                modifier = Modifier.weight(1f),
+            )
+            if (sets.isEmpty()) {
+                TextButton(onClick = { vm.addSet(exerciseIndex, warmup) }) {
+                    Icon(
+                        imageVector = Icons.Default.Add,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
                     )
+                    Spacer(Modifier.width(4.dp))
+                    Text(label)
                 }
-            }
-            TextButton(onClick = { vm.addSet(exerciseIndex, warmup) }) {
-                Icon(
-                    imageVector = Icons.Default.Add,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp),
-                )
-                Spacer(Modifier.width(4.dp))
-                Text(if (warmup) "Разминка" else "Подход")
             }
         }
         sets.forEachIndexed { position, entry ->
@@ -465,6 +497,20 @@ private fun SetGroup(
                 set = entry.value,
                 vm = vm,
             )
+        }
+        if (sets.isNotEmpty()) {
+            OutlinedButton(
+                onClick = { vm.addSet(exerciseIndex, warmup) },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Add,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(if (warmup) "Добавить разминку" else "Добавить подход")
+            }
         }
     }
 }
@@ -499,6 +545,13 @@ private fun SetEditor(
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
+            // Галочка выполнения: отмечать подходы можно прямо во время тренировки.
+            Checkbox(
+                checked = set.done,
+                onCheckedChange = { value ->
+                    vm.updateSet(exerciseIndex, setIndex) { it.copy(done = value) }
+                },
+            )
             Text(
                 text = number.toString(),
                 style = MaterialTheme.typography.labelLarge,
@@ -523,13 +576,13 @@ private fun SetEditor(
                 modifier = Modifier.weight(1f),
             )
             Spacer(Modifier.width(6.dp))
-            // Серия вместо копирования строки: двенадцать повторов три раза — одно число.
+            // Кол-во вместо копирования строки: двенадцать повторов трижды — одно число.
             NumberField(
-                value = set.series,
+                value = set.count,
                 onValueChange = { value ->
-                    vm.updateSet(exerciseIndex, setIndex) { it.copy(series = value) }
+                    vm.updateSet(exerciseIndex, setIndex) { it.copy(count = value) }
                 },
-                label = "Серия",
+                label = "Кол-во",
                 modifier = Modifier.weight(0.7f),
             )
             IconButton(onClick = { vm.removeSet(exerciseIndex, setIndex) }) {

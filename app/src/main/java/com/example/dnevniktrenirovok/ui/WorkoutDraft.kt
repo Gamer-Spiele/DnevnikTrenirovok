@@ -20,16 +20,27 @@ data class SetDraft(
     val rest: String = "",
     /** WARMUP или пусто — обычный рабочий подход. */
     val kind: String? = null,
+    /** Подход отмечен выполненным во время тренировки. */
+    val done: Boolean = false,
     /**
-     * «Подходов в серии»: столько одинаковых подходов записано одной строкой.
-     * Пустое поле означает один подход, как и значение по умолчанию.
+     * «Кол-во»: сколько одинаковых подходов записано одной строкой. Пустое поле
+     * означает один подход, как и значение по умолчанию.
      */
-    val series: String = "1",
+    val count: String = "1",
 ) {
     val warmup: Boolean get() = SetKinds.isWarmup(kind)
 
+    /** Сколько подходов закрывает строка: 1…99, мусор в поле даёт 1. */
     val repeats: Int
-        get() = Numbers.parseIntOrNull(series)?.coerceIn(1, SetKinds.MAX_SERIES) ?: 1
+        get() = Numbers.parseIntOrNull(count)?.coerceIn(1, SetKinds.MAX_REPEATS) ?: 1
+
+    /**
+     * Есть ли что сохранять: цифры или отметка. Пустая строка формы в редактировании
+     * нужна только для ввода и в счётчики прогресса не входит.
+     */
+    val hasData: Boolean
+        get() = done || reps.isNotBlank() || weight.isNotBlank() ||
+            distance.isNotBlank() || time.isNotBlank() || rest.isNotBlank()
 
     fun toInput(): SetInput = SetInput(
         reps = Numbers.parseIntOrNull(reps),
@@ -38,7 +49,8 @@ data class SetDraft(
         timeMin = Numbers.parseDoubleOrNull(time),
         restMin = Numbers.parseDoubleOrNull(rest),
         kind = kind,
-        series = repeats,
+        done = done,
+        repeatCount = repeats,
     )
 }
 
@@ -70,7 +82,29 @@ data class ExerciseDraft(
     val note: String = "",
     val sets: List<SetDraft> = listOf(SetDraft()),
     val media: List<MediaDraft> = emptyList(),
-)
+    /** Упражнение отмечено выполненным вручную. */
+    val done: Boolean = false,
+) {
+    /** Сколько подходов записано в форме: кол-во считается повторами, пустые строки — нет. */
+    val filledSets: Int get() = sets.filter { it.hasData }.sumOf { it.repeats }
+
+    /** Сколько заполненных подходов отмечено выполненными: кол-во считается повторами. */
+    val doneSets: Int get() = sets.filter { it.hasData && it.done }.sumOf { it.repeats }
+
+    /**
+     * Галочка упражнения — мастер-переключатель для его подходов: отмеченное упражнение
+     * означает, что сделаны все заполненные подходы, снятое — что не сделано ничего.
+     *
+     * Пустые строки-заготовки не трогаются: они нужны только для ввода и в отчёт
+     * не попадают, поэтому превращать их в отмеченные подходы нельзя.
+     */
+    fun withDone(value: Boolean): ExerciseDraft = copy(
+        done = value,
+        sets = sets.map { set ->
+            if (set.hasData) set.copy(done = value) else set
+        },
+    )
+}
 
 data class WorkoutDraft(
     val id: Long = 0L,
@@ -111,6 +145,7 @@ fun WorkoutDraft.toInput(): WorkoutInput = WorkoutInput(
             note = exercise.note,
             sets = exercise.sets.map { it.toInput() },
             media = exercise.media.map { it.toInput() },
+            done = exercise.done,
         )
     },
     drawing = drawing,
@@ -142,7 +177,8 @@ fun WorkoutInput.toDraft(): WorkoutDraft = WorkoutDraft(
                         time = Numbers.format(set.timeMin, 2).orEmpty(),
                         rest = Numbers.format(set.restMin, 2).orEmpty(),
                         kind = set.kind,
-                        series = set.series.toString(),
+                        done = set.done,
+                        count = set.repeatCount.toString(),
                     )
                 }
                 .ifEmpty { listOf(SetDraft()) },
@@ -156,6 +192,7 @@ fun WorkoutInput.toDraft(): WorkoutDraft = WorkoutDraft(
                     durationMs = media.durationMs,
                 )
             },
+            done = exercise.done,
         )
     },
     drawing = drawing,

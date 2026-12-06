@@ -13,12 +13,15 @@ data class SetInput(
     val restMin: Double? = null,
     /** WARMUP или пусто — обычный рабочий подход. */
     val kind: String? = null,
+    /** Подход отмечен выполненным. */
+    val done: Boolean = false,
     /** Сколько одинаковых подходов подряд записано одной строкой. */
-    val series: Int = 1,
+    val repeatCount: Int = 1,
 ) {
+    /** Заполненный подход: отметка выполнения тоже делает подход значимым. */
     val hasData: Boolean
         get() = reps != null || weightKg != null || distanceM != null ||
-            timeMin != null || restMin != null
+            timeMin != null || restMin != null || done
 }
 
 /** Медиа упражнения из редактора: файл уже лежит в `filesDir/media`. */
@@ -40,10 +43,12 @@ data class ExerciseInput(
     val note: String? = null,
     val sets: List<SetInput> = emptyList(),
     val media: List<MediaInput> = emptyList(),
+    /** Упражнение отмечено выполненным вручную. */
+    val done: Boolean = false,
 ) {
     val hasData: Boolean
         get() = !name.isNullOrBlank() || !note.isNullOrBlank() || kind != null ||
-            sets.any { it.hasData } || media.isNotEmpty()
+            sets.any { it.hasData } || media.isNotEmpty() || done
 }
 
 /** Тренировка целиком. Обязательна только дата. */
@@ -60,6 +65,19 @@ data class WorkoutInput(
     val exercises: List<ExerciseInput> = emptyList(),
     /** Рисунок от руки; пустой рисунок означает «не приложен». */
     val drawing: Sketch = Sketch(),
+)
+
+/**
+ * Копия без отметок выполнения: «Заполнить из прошлой» копирует состав тренировки,
+ * а не прогресс. Галочки прошлого дня в новой тренировке означали бы уже сделанное.
+ */
+fun WorkoutInput.withProgressCleared(): WorkoutInput = copy(
+    exercises = exercises.map { exercise ->
+        exercise.copy(
+            done = false,
+            sets = exercise.sets.map { it.copy(done = false) },
+        )
+    },
 )
 
 /** Сколько записей попало в отчёт — для предпросмотра. */
